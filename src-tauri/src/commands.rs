@@ -71,6 +71,12 @@ pub async fn cancel(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
     rec.call("cancel", json!({})).await
 }
 
+/// Opens Rekko's source code on GitHub.
+#[tauri::command]
+pub async fn open_source(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
+    rec.call("openSource", json!({})).await
+}
+
 /// Throws the take away and keeps the capture ready for a new take.
 #[tauri::command]
 pub async fn restart(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {

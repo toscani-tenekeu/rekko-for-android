@@ -324,6 +324,19 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     background(invoke) { JSObject().put("url", Recordings.thumbnail(activity, args.id)) }
   }
 
+  /** Opens Rekko's source code on GitHub (a fixed address) in the browser. */
+  @Command
+  fun openSource(invoke: Invoke) {
+    main.post {
+      try {
+        activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(SOURCE_URL)))
+        invoke.resolve(JSObject())
+      } catch (e: Exception) {
+        invoke.reject("No browser on this phone can open the link.")
+      }
+    }
+  }
+
   @Command
   fun open(invoke: Invoke) {
     val args = invoke.parseArgs(IdArgs::class.java)
@@ -383,3 +396,5 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     const val TAG = "Rekko"
   }
 }
+
+private const val SOURCE_URL = "https://github.com/toscani-tenekeu/rekko-for-android"

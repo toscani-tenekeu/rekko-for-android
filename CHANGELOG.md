@@ -4,6 +4,12 @@ All notable changes to Rekko for Android are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-14
+
+### Changed
+
+- Settings: About now has a GitHub button that opens Rekko's source code. The phone's details (model, Android version, screen size, HEVC encoder) have their own "This phone" section, apart from the app's.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

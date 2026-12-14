@@ -31,7 +31,7 @@ calling and streaming apps) is not recorded.
 ## Install
 
 Download `Rekko_<version>_android.apk` from the
-[latest release](https://github.com/toscani-tenekeu/rekko-android/releases/latest)
+[latest release](https://github.com/toscani-tenekeu/rekko-for-android/releases/latest)
 and open it on the phone. Android asks to allow installs from your browser or
 file manager the first time.
 

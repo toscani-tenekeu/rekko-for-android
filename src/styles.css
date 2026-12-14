@@ -708,3 +708,10 @@ h2 {
 .thumb.sound .thumb-play {
   display: none;
 }
+
+.row.info .value.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
