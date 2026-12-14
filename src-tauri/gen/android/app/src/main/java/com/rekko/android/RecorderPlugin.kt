@@ -216,6 +216,20 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /** Throws the take away; the capture stays ready, so the app counts down and calls begin. */
+  @Command
+  fun restart(invoke: Invoke) {
+    val service = RecorderService.instance
+    if (service == null) {
+      invoke.reject("Nothing is recording.")
+      return
+    }
+    thread(name = "rekko-discard") {
+      val err = service.discard()
+      if (err == null) invoke.resolve(status()) else invoke.reject(err)
+    }
+  }
+
   @Command
   fun cancel(invoke: Invoke) {
     RecorderService.instance?.cancel()

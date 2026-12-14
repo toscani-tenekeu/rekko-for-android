@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  androidName,
   DEFAULT_SETTINGS,
   formatDuration,
   formatSize,
@@ -79,4 +80,10 @@ test("defaults match the Rust defaults", () => {
 test("toggle", () => {
   assert.deepEqual(toggle([1, 2], 2), [1]);
   assert.deepEqual(toggle([1], 3), [1, 3]);
+});
+
+test("androidName names the version", () => {
+  assert.equal(androidName(35), "Android 15");
+  assert.equal(androidName(32), "Android 12L");
+  assert.equal(androidName(40), "Android (API 40)");
 });

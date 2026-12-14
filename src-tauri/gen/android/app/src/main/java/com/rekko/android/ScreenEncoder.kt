@@ -51,6 +51,8 @@ class ScreenEncoder(
   private val projection: MediaProjection,
   private val plan: Plan,
   fd: FileDescriptor,
+  /** The capture's display from an earlier take: Android 14+ allows one per consent. */
+  private val existingDisplay: VirtualDisplay?,
   private val onError: (Throwable) -> Unit,
 ) {
   private class Sample(val video: Boolean, val data: ByteArray, val us: Long, val flags: Int)
@@ -78,11 +80,17 @@ class ScreenEncoder(
   private var videoThread: Thread? = null
   @Volatile private var stopping = false
 
+  /** The mirror display, kept by the service for the next take. */
+  val virtualDisplay: VirtualDisplay? get() = display
+
   fun start() {
     val choice = configureVideo()
     surface = video.createInputSurface()
     video.start()
-    display = projection.createVirtualDisplay(
+    display = existingDisplay?.apply {
+      resize(choice.width, choice.height, plan.densityDpi)
+      setSurface(surface)
+    } ?: projection.createVirtualDisplay(
       "Rekko", choice.width, choice.height, plan.densityDpi,
       DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
     )
@@ -293,7 +301,11 @@ class ScreenEncoder(
     } catch (_: Exception) {
     }
     video.release()
-    display?.release()
+    // The service keeps the display for a new take and releases it at the end.
+    try {
+      display?.setSurface(null)
+    } catch (_: Exception) {
+    }
     surface?.release()
     return if (lastVideo >= 0) length else 0L
   }

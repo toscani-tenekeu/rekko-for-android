@@ -114,3 +114,9 @@ export function normalizeSettings(raw: Partial<Settings> | null | undefined): Se
 export function toggle(ids: readonly number[], id: number): number[] {
   return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
 }
+
+/** "Android 15" for API level 35. */
+export function androidName(sdk: number): string {
+  const names: Record<number, string> = { 29: "10", 30: "11", 31: "12", 32: "12L", 33: "13", 34: "14", 35: "15", 36: "16" };
+  return names[sdk] ? `Android ${names[sdk]}` : `Android (API ${sdk})`;
+}

@@ -63,6 +63,7 @@ export const api = {
   prepare: () => invoke<{ audioDenied?: boolean }>("prepare"),
   begin: () => invoke<Status>("begin"),
   cancel: () => invoke<Status>("cancel"),
+  restart: () => invoke<Status>("restart"),
   pause: () => invoke<Status>("pause"),
   resume: () => invoke<Status>("resume"),
   stop: () => invoke<Saved>("stop"),

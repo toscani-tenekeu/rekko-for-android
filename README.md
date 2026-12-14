@@ -11,7 +11,7 @@ hardware video encoder.
 
 - Records the screen to MP4 with the hardware encoder (H.264, or HEVC where available).
 - Records phone sound, the microphone, or both, mixed into one track.
-- Pause and resume, a countdown, and an option to go to the home screen on start.
+- Pause and resume, start over, a countdown, and an option to go to the home screen on start.
 - Stop or pause from the notification, or start and stop from a Quick Settings tile.
 - A library of recordings with thumbnails, playback, sharing and deleting.
 - Choice of size (screen, 1080p, 720p, 480p), frame rate (24, 30, 60) and format.

@@ -80,6 +80,18 @@ button:disabled {
   overflow-y: auto;
   animation: in 0.18s ease-out;
 }
+/* In a scrolling column, items keep their own height: without this they
+   shrink to fit the screen and get cut off (the Settings bug in 0.1.0). */
+.record > *,
+.library > *,
+.settings > *,
+.group > * {
+  flex-shrink: 0;
+}
+.record > .deck {
+  flex: 1 0 auto;
+}
+
 @keyframes in {
   from {
     opacity: 0;
@@ -267,7 +279,9 @@ h2 {
   background: var(--bg);
 }
 .segments button {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
   min-height: 38px;
   border-radius: 7px;
   text-align: center;
@@ -534,8 +548,26 @@ h2 {
   line-height: 1.5;
 }
 .about {
-  font-size: 12px;
-  margin-top: 6px;
+  font-size: 12.5px;
+  margin: 2px 12px 0;
+}
+.row.info {
+  min-height: 48px;
+  justify-content: space-between;
+}
+.row.info .label {
+  font-weight: 500;
+}
+.row.info .value {
+  min-width: 0;
+  color: var(--ink-2);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings {
+  padding-bottom: 28px;
 }
 
 /* ---------- tab bar ---------- */

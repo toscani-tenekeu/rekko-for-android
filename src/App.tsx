@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { getVersion } from "@tauri-apps/api/app";
 import { api, errorText, type DeviceInfo, type Phase, type Recording, type Saved, type Settings } from "./api";
 import {
   AUDIO,
@@ -11,12 +12,16 @@ import {
   formatSize,
   formatWhen,
   normalizeSettings,
+  androidName,
   shortName,
   summary,
   toggle,
 } from "./model";
 
 type Tab = "record" | "library" | "settings";
+
+/** Starting over a take longer than this asks first, as on the desktop. */
+const RESTART_CONFIRM_MS = 60_000;
 
 /* ---------- icons (1.6px strokes, 20px box, as in Rekko for Windows) ---------- */
 
@@ -94,6 +99,12 @@ const IconScreen = () => (
     <path d="M9 15h2" />
   </Icon>
 );
+const IconRestart = () => (
+  <Icon>
+    <path d="M4.5 10a5.5 5.5 0 1 0 1.7-4" />
+    <path d="M5.5 2.8v3.6h3.6" />
+  </Icon>
+);
 const IconReset = () => (
   <Icon>
     <path d="M4 10a6 6 0 1 0 2-4.5M4 3.5v3h3" />
@@ -142,6 +153,7 @@ export default function App() {
   const [tab, setTab] = createSignal<Tab>("record");
   const [settings, setSettings] = createSignal<Settings>(DEFAULT_SETTINGS);
   const [device, setDevice] = createSignal<DeviceInfo | null>(null);
+  const [version, setVersion] = createSignal("");
   const [phase, setPhase] = createSignal<Phase>("idle");
   const [elapsed, setElapsed] = createSignal(0);
   const [countdown, setCountdown] = createSignal(0);
@@ -151,6 +163,7 @@ export default function App() {
   const [selected, setSelected] = createSignal<number[]>([]);
   const [confirmDelete, setConfirmDelete] = createSignal(false);
   const [confirmReset, setConfirmReset] = createSignal(false);
+  const [confirmRestart, setConfirmRestart] = createSignal(false);
   const [recordings, { refetch: reloadList, mutate: setRecordings }] = createResource(() => api.list().catch(() => [] as Recording[]));
 
   let toastTimer: number | undefined;
@@ -197,6 +210,7 @@ export default function App() {
     try {
       setDevice(await api.deviceInfo());
     } catch {}
+    getVersion().then(setVersion, () => {});
     await poll();
     const tick = window.setInterval(() => setNow(performance.now()), 250);
     const timer = window.setInterval(() => {
@@ -237,36 +251,7 @@ export default function App() {
     try {
       const r = await api.prepare();
       if (r?.audioDenied) say("No microphone permission: recording without sound.", true);
-      const n = settings().countdown;
-      if (n > 0) {
-        const go = await new Promise<boolean>((resolve) => {
-          let left = n;
-          setCountdown(left);
-          const t = window.setInterval(() => {
-            left -= 1;
-            if (left <= 0) {
-              clearInterval(t);
-              setCountdown(0);
-              resolve(true);
-            } else setCountdown(left);
-          }, 1000);
-          cancelCountdown = () => {
-            clearInterval(t);
-            setCountdown(0);
-            resolve(false);
-          };
-        });
-        cancelCountdown = null;
-        if (!go) {
-          await api.cancel().catch(() => {});
-          setPhase("idle");
-          return;
-        }
-      }
-      const s = await api.begin();
-      setPhase(s.phase);
-      setElapsed(s.elapsedMs);
-      statusAt = performance.now();
+      await countAndBegin();
     } catch (e) {
       setPhase("idle");
       const msg = errorText(e);
@@ -274,6 +259,62 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Starting over: throws the take away and records again with the same capture, as on the desktop. */
+  async function restart(confirmed = false) {
+    if (busy() || !recording()) return;
+    if (!confirmed && shownMs() > RESTART_CONFIRM_MS) {
+      setConfirmRestart(true);
+      return;
+    }
+    setConfirmRestart(false);
+    setBusy(true);
+    setPhase("ready");
+    try {
+      await api.restart();
+      setElapsed(0);
+      await countAndBegin();
+    } catch (e) {
+      say(errorText(e), true);
+      await poll();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** The countdown (tap to cancel), then the take. Under busy(). */
+  async function countAndBegin() {
+    const n = settings().countdown;
+    if (n > 0) {
+      const go = await new Promise<boolean>((resolve) => {
+        let left = n;
+        setCountdown(left);
+        const t = window.setInterval(() => {
+          left -= 1;
+          if (left <= 0) {
+            clearInterval(t);
+            setCountdown(0);
+            resolve(true);
+          } else setCountdown(left);
+        }, 1000);
+        cancelCountdown = () => {
+          clearInterval(t);
+          setCountdown(0);
+          resolve(false);
+        };
+      });
+      cancelCountdown = null;
+      if (!go) {
+        await api.cancel().catch(() => {});
+        setPhase("idle");
+        return;
+      }
+    }
+    const s = await api.begin();
+    setPhase(s.phase);
+    setElapsed(s.elapsedMs);
+    statusAt = performance.now();
   }
 
   async function stop() {
@@ -398,7 +439,9 @@ export default function App() {
               <div class="time">{formatDuration(shownMs())}</div>
               <div class="caption">{caption()}</div>
               <div class="deck-row">
-                <span class="side-btn hidden" />
+                <button type="button" class="side-btn" classList={{ hidden: !recording() }} aria-label="Start over" disabled={busy()} onClick={() => void restart()}>
+                  <IconRestart />
+                </button>
                 <button type="button" class="rec-btn" aria-label={recording() ? "Stop and save" : "Start recording"} disabled={busy() && !recording()} onClick={onMainButton}>
                   <span class="core" />
                 </button>
@@ -574,14 +617,30 @@ export default function App() {
             </div>
 
             <p class="about">
-              Stop from the notification, or add the Rekko tile to quick settings.
-              <br />
-              Rekko for Android · AGPL-3.0 · github.com/toscani-tenekeu/rekko-android
-              <Show when={device()}>
-                <br />
-                {device()!.model} · Android API {device()!.sdk}
-              </Show>
+              Stop from the notification, or add the Rekko tile to Quick Settings.
             </p>
+
+            <h2>About</h2>
+            <div class="group">
+              <div class="row info">
+                <span class="label">Version</span>
+                <span class="value">{version() || "…"}</span>
+              </div>
+              <Show when={device()}>
+                {(d) => (
+                  <div class="row info">
+                    <span class="label">Phone</span>
+                    <span class="value">
+                      {d().model} · {androidName(d().sdk)}
+                    </span>
+                  </div>
+                )}
+              </Show>
+              <div class="row info">
+                <span class="label">License</span>
+                <span class="value">AGPL-3.0</span>
+              </div>
+            </div>
           </section>
         </Show>
       </main>
@@ -620,6 +679,22 @@ export default function App() {
               </button>
               <button type="button" class="btn danger" onClick={removeSelected}>
                 Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={confirmRestart()}>
+        <div class="sheet-wrap" onClick={() => setConfirmRestart(false)}>
+          <div class="sheet" onClick={(e) => e.stopPropagation()}>
+            <p>Start over? This recording ({formatDuration(shownMs())}) will be thrown away.</p>
+            <div class="sheet-btns">
+              <button type="button" class="btn" onClick={() => setConfirmRestart(false)}>
+                Cancel
+              </button>
+              <button type="button" class="btn danger" onClick={() => void restart(true)}>
+                Start over
               </button>
             </div>
           </div>

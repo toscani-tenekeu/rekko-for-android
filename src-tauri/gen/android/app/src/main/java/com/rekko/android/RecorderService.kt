@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -18,6 +19,9 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import kotlin.concurrent.thread
 
@@ -27,6 +31,9 @@ class RecorderService : Service() {
     const val ACTION_STOP = "com.rekko.android.STOP"
     const val ACTION_PAUSE = "com.rekko.android.PAUSE"
     const val ACTION_RESUME = "com.rekko.android.RESUME"
+    const val ACTION_RESTART = "com.rekko.android.RESTART"
+    /** Past this, starting over is offered in the app only, where it asks first (as on the desktop). */
+    const val RESTART_CONFIRM_MS = 60_000L
     private const val CHANNEL = "recording"
     private const val NOTIFICATION_ID = 1
     private const val TAG = "Rekko"
@@ -37,6 +44,9 @@ class RecorderService : Service() {
 
   private val main = Handler(Looper.getMainLooper())
   private var projection: MediaProjection? = null
+  private var display: VirtualDisplay? = null
+  @Volatile private var restarting = false
+  private val refresh = Runnable { refreshNotification() }
   private var encoder: ScreenEncoder? = null
   private var output: Recordings.Output? = null
   private var stopping: CompletableFuture<Saved?>? = null
@@ -67,6 +77,7 @@ class RecorderService : Service() {
       ACTION_STOP -> stopAndSave()
       ACTION_PAUSE -> pause()
       ACTION_RESUME -> resume()
+      ACTION_RESTART -> if (RecorderState.elapsedMs() < RESTART_CONFIRM_MS) restartNow()
       else -> if (!RecorderState.isActive() && RecorderState.phase != Phase.READY) shutdown()
     }
     return START_NOT_STICKY
@@ -114,16 +125,17 @@ class RecorderService : Service() {
     var out: Recordings.Output? = null
     return try {
       out = Recordings.create(this, plan.fileName)
-      val enc = ScreenEncoder(this, p, plan, out.pfd.fileDescriptor) { err ->
+      val enc = ScreenEncoder(this, p, plan, out.pfd.fileDescriptor, display) { err ->
         Log.e(TAG, "encoder", err)
         main.post {
-          if (RecorderState.phase == Phase.RECORDING || RecorderState.phase == Phase.PAUSED) {
+          if (!restarting && (RecorderState.phase == Phase.RECORDING || RecorderState.phase == Phase.PAUSED)) {
             RecorderState.lastError = "Recording stopped: ${err.message ?: "the encoder failed"}."
             stopAndSave()
           }
         }
       }
       enc.start()
+      display = enc.virtualDisplay
       encoder = enc
       output = out
       RecorderState.setPhase(Phase.RECORDING)
@@ -150,6 +162,47 @@ class RecorderService : Service() {
     RecorderState.setPhase(Phase.RECORDING)
     refreshNotification()
   }
+
+  /**
+   * Throws the take away and keeps the screen capture, ready for a new take
+   * (the app counts down again and calls begin). Returns null, or why not.
+   */
+  @Synchronized
+  fun discard(): String? {
+    if (stopping != null) return "Rekko is saving the recording."
+    if (RecorderState.phase != Phase.RECORDING && RecorderState.phase != Phase.PAUSED) return "Nothing is recording."
+    val enc = encoder ?: return "Nothing is recording."
+    val out = output
+    restarting = true
+    try {
+      try {
+        enc.stop()
+      } catch (e: Exception) {
+        Log.w(TAG, "discard", e)
+      }
+      out?.let { Recordings.discard(this, it) }
+      encoder = null
+      output = null
+      RecorderState.plan?.let { it.fileName = newFileName() }
+      RecorderState.setPhase(Phase.READY)
+      refreshNotification()
+    } finally {
+      restarting = false
+    }
+    return null
+  }
+
+  /** From the notification: throws the take away and starts a new one at once. */
+  private fun restartNow() {
+    thread(name = "rekko-restart") {
+      if (discard() == null) {
+        begin()?.let { RecorderState.lastError = it }
+      }
+    }
+  }
+
+  private fun newFileName(): String =
+    "Rekko ${SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.ROOT).format(Date())}.mp4"
 
   /** Before recording began (during the countdown): let the capture go. */
   fun cancel() {
@@ -214,6 +267,11 @@ class RecorderService : Service() {
 
   private fun releaseCapture() {
     try {
+      display?.release()
+    } catch (_: Exception) {
+    }
+    display = null
+    try {
       projection?.stop()
     } catch (_: Exception) {
     }
@@ -231,8 +289,12 @@ class RecorderService : Service() {
 
   private fun refreshNotification() {
     main.post {
+      main.removeCallbacks(refresh)
       if (RecorderState.phase == Phase.IDLE) return@post
       getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+      // Take "Start over" off the notification once the take is long enough to ask first.
+      val left = RESTART_CONFIRM_MS - RecorderState.elapsedMs()
+      if (RecorderState.phase == Phase.RECORDING && left > 0) main.postDelayed(refresh, left + 200)
     }
   }
 
@@ -257,6 +319,8 @@ class RecorderService : Service() {
       .setCategory(NotificationCompat.CATEGORY_SERVICE)
       .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
     val stop = NotificationCompat.Action.Builder(R.drawable.ic_stop, getString(R.string.action_stop), action(ACTION_STOP, 1)).build()
+    val restart = NotificationCompat.Action.Builder(R.drawable.ic_restart, getString(R.string.action_restart), action(ACTION_RESTART, 4)).build()
+    val canRestart = RecorderState.elapsedMs() < RESTART_CONFIRM_MS
     when (RecorderState.phase) {
       Phase.RECORDING -> {
         b.setContentTitle(getString(R.string.notif_recording))
@@ -264,14 +328,16 @@ class RecorderService : Service() {
           .setShowWhen(true)
           .setWhen(System.currentTimeMillis() - RecorderState.elapsedMs())
           .addAction(NotificationCompat.Action.Builder(R.drawable.ic_pause, getString(R.string.action_pause), action(ACTION_PAUSE, 2)).build())
-          .addAction(stop)
+        if (canRestart) b.addAction(restart)
+        b.addAction(stop)
       }
       Phase.PAUSED -> {
         b.setContentTitle(getString(R.string.notif_paused))
           .setContentText(formatTime(RecorderState.elapsedMs()))
           .setShowWhen(false)
           .addAction(NotificationCompat.Action.Builder(R.drawable.ic_play, getString(R.string.action_resume), action(ACTION_RESUME, 3)).build())
-          .addAction(stop)
+        if (canRestart) b.addAction(restart)
+        b.addAction(stop)
       }
       Phase.STOPPING -> b.setContentTitle(getString(R.string.notif_saving)).setShowWhen(false)
       else -> b.setContentTitle(getString(R.string.notif_ready)).setShowWhen(false)

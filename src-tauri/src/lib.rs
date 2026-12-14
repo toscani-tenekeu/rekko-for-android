@@ -28,6 +28,7 @@ pub fn run() {
             commands::prepare,
             commands::begin,
             commands::cancel,
+            commands::restart,
             commands::pause,
             commands::resume,
             commands::stop,

@@ -71,6 +71,12 @@ pub async fn cancel(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
     rec.call("cancel", json!({})).await
 }
 
+/// Throws the take away and keeps the capture ready for a new take.
+#[tauri::command]
+pub async fn restart(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
+    rec.call("restart", json!({})).await
+}
+
 #[tauri::command]
 pub async fn pause(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
     rec.call("pause", json!({})).await

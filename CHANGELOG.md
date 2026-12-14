@@ -4,6 +4,19 @@ All notable changes to Rekko for Android are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-14
+
+### Added
+
+- Start over while recording, as in Rekko for the desktop: the button left of Stop throws the take away and records again with the same settings, after the countdown. A take longer than a minute asks first. The notification also has Start over during the first minute.
+- An About section in Settings with the version, the phone and its Android version.
+- Themed icon support (Android 13 and later).
+
+### Fixed
+
+- Settings: the size, frame rate, format and countdown choices were squeezed to empty bars and some rows were cut off. Every row now keeps its full height and the page scrolls.
+- The app icon was too zoomed in. The Rekko mark now sits inside Android's icon safe zone, so launchers no longer crop it.
+
 ## [0.1.0] - 2026-12-14
 
 First release of Rekko for Android, for Android 10 and later.
