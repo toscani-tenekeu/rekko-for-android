@@ -133,7 +133,8 @@ jobs:
           [ -n "$aab" ] && cp "$aab" "release/Rekko_${VERSION}_android${suffix}.aab"
           rm -f src-tauri/gen/android/keystore.properties
           ls -l release
-          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "release/Rekko_${VERSION}_android${suffix}.apk" | head -3 || true
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose --print-certs "release/Rekko_${VERSION}_android${suffix}.apk" | grep -E "^Verifie|^Signer #1 certificate (DN|SHA-256)"
 
       - uses: actions/upload-artifact@v4
         with:
