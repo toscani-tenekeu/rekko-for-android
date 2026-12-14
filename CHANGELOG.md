@@ -4,6 +4,13 @@ All notable changes to Rekko for Android are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-14
+
+### Changed
+
+- Each mode keeps its own sound: Video starts with phone sound, Audio with the microphone, and each remembers your last choice.
+- The home screen shows only the Video and Audio buttons. Tapping record opens the sound choices for that mode, with a Start button.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

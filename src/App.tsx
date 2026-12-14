@@ -10,6 +10,8 @@ import {
   isSound,
   usableAudioFormat,
   usableCodec,
+  soundForMode,
+  type ModeSound,
   COUNTDOWNS,
   DEFAULT_SETTINGS,
   FPS,
@@ -22,9 +24,6 @@ import {
   shortName,
   savedTo,
   isNewer,
-  soundShort,
-  qualityShort,
-  summary,
   toggle,
 } from "./model";
 
@@ -235,7 +234,7 @@ export default function App() {
 
   const recording = () => phase() === "recording" || phase() === "paused";
   const idle = () => phase() === "idle" && countdown() === 0;
-  const [sheet, setSheet] = createSignal<"sound" | "quality" | "vformat" | "aformat" | null>(null);
+  const [sheet, setSheet] = createSignal<"start" | "vformat" | "aformat" | null>(null);
   const [update, setUpdate] = createSignal<string | null>(null);
   const paused = () => phase() === "paused";
 
@@ -338,9 +337,25 @@ export default function App() {
     });
   });
 
+  // Each mode keeps its own sound: phone sound for video, the microphone for sound only.
+  const MODE_SOUND_KEY = "rekko.modeSound";
+  const readModeSound = (): ModeSound => {
+    try {
+      return JSON.parse(localStorage.getItem(MODE_SOUND_KEY) ?? "{}") ?? {};
+    } catch {
+      return {};
+    }
+  };
+  const setMode = (video: boolean) => save({ video, audio: soundForMode(video, readModeSound()) });
+
   async function save(patch: Partial<Settings>) {
     const next = normalizeSettings({ ...settings(), ...patch });
     setSettings(next);
+    try {
+      localStorage.setItem(MODE_SOUND_KEY, JSON.stringify({ ...readModeSound(), [next.video ? "video" : "sound"]: next.audio }));
+    } catch {
+      /* storage full or off: the defaults still apply */
+    }
     try {
       setSettings(normalizeSettings(await api.setSettings(next)));
     } catch (e) {
@@ -453,7 +468,7 @@ export default function App() {
     }
   }
 
-  const onMainButton = () => (recording() ? void stop() : void record());
+  const onMainButton = () => (recording() ? void stop() : phase() === "idle" && !busy() ? setSheet("start") : undefined);
 
   // ---------- recordings ----------
 
@@ -592,26 +607,12 @@ export default function App() {
               <div class="dock">
                 <div class="mode" role="radiogroup" aria-label="What to record">
                   <span class="mode-pill" classList={{ right: !settings().video }} />
-                  <button type="button" role="radio" aria-checked={settings().video} classList={{ on: settings().video }} onClick={() => save({ video: true })}>
+                  <button type="button" role="radio" aria-checked={settings().video} classList={{ on: settings().video }} onClick={() => void setMode(true)}>
                     <IconScreen /> Video
                   </button>
-                  <button type="button" role="radio" aria-checked={!settings().video} classList={{ on: !settings().video }} onClick={() => save({ video: false, audio: "mic" })}>
+                  <button type="button" role="radio" aria-checked={!settings().video} classList={{ on: !settings().video }} onClick={() => void setMode(false)}>
                     <IconWave /> Audio
                   </button>
-                </div>
-                <div class="chips">
-                  <button type="button" class="chip" aria-label="Sound" onClick={() => setSheet("sound")}>
-                    <span class="chip-ic">{settings().audio === "device" ? <IconSpeaker /> : settings().audio === "none" ? <IconMute /> : <IconMic />}</span>
-                    <span class="chip-text">{soundShort(settings().audio)}</span>
-                  </button>
-                  <Show when={settings().video}>
-                    <button type="button" class="chip" aria-label="Quality" onClick={() => setSheet("quality")}>
-                      <span class="chip-ic">
-                        <IconGear />
-                      </span>
-                      <span class="chip-text">{qualityShort(settings())}</span>
-                    </button>
-                  </Show>
                 </div>
               </div>
             </Show>
@@ -686,7 +687,7 @@ export default function App() {
                   Record the screen
                   <small>{settings().video ? "Video with sound, saved in Movies/Rekko." : "Off: sound only, saved in Music/Rekko."}</small>
                 </span>
-                <Switch label="Record the screen" on={settings().video} disabled={recording()} onChange={(v) => save(v ? { video: true } : { video: false, audio: "mic" })} />
+                <Switch label="Record the screen" on={settings().video} disabled={recording()} onChange={(v) => void setMode(v)} />
               </div>
               <div class="row col" classList={{ off: !settings().video }}>
                 <span class="label">Size</span>
@@ -839,47 +840,38 @@ export default function App() {
         </div>
       </Show>
 
-      <Show when={sheet() === "sound"}>
+      <Show when={sheet() === "start"}>
         <div class="sheet-wrap" onClick={() => setSheet(null)}>
           <div class="sheet" onClick={(e) => e.stopPropagation()}>
-            <h3 class="sheet-title">Sound</h3>
+            <h3 class="sheet-title">{settings().video ? "Record video" : "Record sound"}</h3>
             <div class="group">
               <For each={AUDIO}>
                 {(a) => (
-                  <button type="button" class="row choice" classList={{ on: settings().audio === a.id }} disabled={a.id === "none" && !settings().video} onClick={() => { void save({ audio: a.id }); setSheet(null); }}>
-                    <span class="ic">{a.id === "mic" ? <IconMic /> : a.id === "device" ? <IconSpeaker /> : a.id === "none" ? <IconMute /> : <IconScreen />}</span>
-                    <span class="text">
-                      {a.label}
-                      <small>{a.note}</small>
-                    </span>
-                    <span class="tick">
-                      <Show when={settings().audio === a.id}>
-                        <IconCheck />
-                      </Show>
-                    </span>
-                  </button>
+                  <Show when={a.id !== "none" || settings().video}>
+                    <button type="button" class="row choice" classList={{ on: settings().audio === a.id }} onClick={() => void save({ audio: a.id })}>
+                      <span class="ic">{a.id === "mic" ? <IconMic /> : a.id === "device" ? <IconSpeaker /> : a.id === "none" ? <IconMute /> : <IconScreen />}</span>
+                      <span class="text">
+                        {a.label}
+                        <small>{a.note}</small>
+                      </span>
+                      <span class="tick">
+                        <Show when={settings().audio === a.id}>
+                          <IconCheck />
+                        </Show>
+                      </span>
+                    </button>
+                  </Show>
                 )}
               </For>
             </div>
-          </div>
-        </div>
-      </Show>
-
-      <Show when={sheet() === "quality"}>
-        <div class="sheet-wrap" onClick={() => setSheet(null)}>
-          <div class="sheet" onClick={(e) => e.stopPropagation()}>
-            <h3 class="sheet-title">Quality</h3>
-            <div class="sheet-field">
-              <span>Size</span>
-              <Segments label="Size" value={settings().resolution} options={RESOLUTIONS} onChange={(v) => save({ resolution: v })} />
+            <div class="sheet-btns">
+              <button type="button" class="btn" onClick={() => setSheet(null)}>
+                Cancel
+              </button>
+              <button type="button" class="btn primary" onClick={() => { setSheet(null); void record(); }}>
+                <IconRec /> Start
+              </button>
             </div>
-            <div class="sheet-field">
-              <span>Frame rate</span>
-              <Segments label="Frame rate" value={settings().fps} options={FPS.map((f) => ({ id: f, label: `${f} fps` }))} onChange={(v) => save({ fps: v })} />
-            </div>
-            <button type="button" class="link-btn more" onClick={() => { setSheet(null); setTab("settings"); }}>
-              More settings
-            </button>
           </div>
         </div>
       </Show>

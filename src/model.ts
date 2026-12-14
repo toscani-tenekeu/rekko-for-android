@@ -182,3 +182,13 @@ export function qualityShort(s: Settings): string {
   const size = RESOLUTIONS.find((r) => r.id === s.resolution)?.label ?? s.resolution;
   return `${size} · ${s.fps}`;
 }
+
+/** The sound each mode remembers: phone sound for video, the microphone for sound only. */
+export type ModeSound = { video?: AudioSource; sound?: AudioSource };
+
+/** The sound to select when switching to a mode: its last choice, or that mode's default. */
+export function soundForMode(video: boolean, remembered: ModeSound | null | undefined): AudioSource {
+  const ok = (a: unknown): a is AudioSource => AUDIO.some((x) => x.id === a);
+  if (video) return ok(remembered?.video) ? remembered!.video! : "device";
+  return ok(remembered?.sound) && remembered!.sound !== "none" ? remembered!.sound! : "mic";
+}

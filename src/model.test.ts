@@ -16,6 +16,7 @@ import {
   toggle,
   usableCodec,
   usableAudioFormat,
+  soundForMode,
 } from "./model.ts";
 
 test("durations", () => {
@@ -125,4 +126,12 @@ test("isNewer compares release tags with the app version", () => {
 test("short labels for the home screen", () => {
   assert.equal(soundShort("mic"), "Mic");
   assert.equal(qualityShort({ ...DEFAULT_SETTINGS, resolution: "1080", fps: 30 }), "1080p · 30");
+});
+
+test("each mode keeps its own sound", () => {
+  assert.equal(soundForMode(true, null), "device");
+  assert.equal(soundForMode(false, null), "mic");
+  assert.equal(soundForMode(true, { video: "both", sound: "mic" }), "both");
+  assert.equal(soundForMode(false, { video: "device", sound: "both" }), "both");
+  assert.equal(soundForMode(false, { sound: "none" }), "mic");
 });
