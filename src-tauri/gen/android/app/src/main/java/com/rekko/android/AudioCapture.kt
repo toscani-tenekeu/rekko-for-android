@@ -121,17 +121,25 @@ class AudioCapture(
         device?.let { readFully(it, dev) }
         mic?.let { readFully(it, mono) }
         if (startUs < 0) startUs = nowUs() - FRAMES * 1_000_000L / rate
+        var micPeak = 0
+        var devPeak = 0
         for (i in 0 until FRAMES) {
           val m = if (mic != null) mono[i].toInt() else 0
+          if (mic != null) micPeak = maxOf(micPeak, kotlin.math.abs(m))
+          if (device != null) devPeak = maxOf(devPeak, kotlin.math.abs(dev[2 * i].toInt()), kotlin.math.abs(dev[2 * i + 1].toInt()))
           val l = (if (device != null) dev[2 * i].toInt() else 0) + m
           val r = (if (device != null) dev[2 * i + 1].toInt() else 0) + m
           out[2 * i] = l.coerceIn(-32768, 32767).toShort()
           out[2 * i + 1] = r.coerceIn(-32768, 32767).toShort()
         }
+        RecorderState.micLevel = if (mic != null) micPeak / 32768f else -1f
+        RecorderState.deviceLevel = if (device != null) devPeak / 32768f else -1f
         queue(out, startUs + frames * 1_000_000L / rate, false, info)
         frames += FRAMES
         drain(info, false)
       }
+      RecorderState.micLevel = -1f
+      RecorderState.deviceLevel = -1f
       queue(null, startUs + frames * 1_000_000L / rate, true, info)
       drain(info, true)
     } catch (e: Exception) {

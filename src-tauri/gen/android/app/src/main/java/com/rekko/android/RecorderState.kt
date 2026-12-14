@@ -57,6 +57,10 @@ object RecorderState {
   @Volatile var lastError: String? = null
   /** "record" when the quick settings tile opened the app to start recording. */
   @Volatile var launchAction: String? = null
+  /** Latest sound peaks (0 to 1), or -1 when that source isn't recorded. */
+  @Volatile var micLevel: Float = -1f
+  @Volatile var deviceLevel: Float = -1f
+
   /** The microphone was refused, so this take has no sound. */
   @Volatile var audioDenied: Boolean = false
 

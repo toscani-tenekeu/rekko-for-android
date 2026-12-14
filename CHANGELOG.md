@@ -4,6 +4,12 @@ All notable changes to Rekko for Android are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- Live sound levels while recording, as on the desktop: a bar for phone sound and one for the microphone under the record button, red when the sound is close to clipping.
+
 ## [0.3.1] - 2026-12-14
 
 ### Changed

@@ -71,6 +71,12 @@ pub async fn cancel(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
     rec.call("cancel", json!({})).await
 }
 
+/// Live sound levels: `{ mic, device }`, each 0 to 1, or -1 when not recorded.
+#[tauri::command]
+pub async fn levels(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
+    rec.call("levels", json!({})).await
+}
+
 /// Opens Rekko's source code on GitHub.
 #[tauri::command]
 pub async fn open_source(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {

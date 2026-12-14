@@ -324,6 +324,16 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     background(invoke) { JSObject().put("url", Recordings.thumbnail(activity, args.id)) }
   }
 
+  /** The live sound levels, asked several times a second while recording. */
+  @Command
+  fun levels(invoke: Invoke) {
+    invoke.resolve(
+      JSObject()
+        .put("mic", RecorderState.micLevel.toDouble())
+        .put("device", RecorderState.deviceLevel.toDouble())
+    )
+  }
+
   /** Opens Rekko's source code on GitHub (a fixed address) in the browser. */
   @Command
   fun openSource(invoke: Invoke) {

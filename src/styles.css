@@ -715,3 +715,40 @@ h2 {
   gap: 8px;
   color: var(--ink);
 }
+
+/* Live sound levels under the record button. */
+.levels {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(260px, 80%);
+  margin: 4px 0 2px;
+}
+.level {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-3);
+}
+.level-ic {
+  display: grid;
+  place-items: center;
+  width: 20px;
+}
+.level-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.level-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--green);
+  transition: width 0.1s linear;
+}
+.level-fill.hot {
+  background: var(--red);
+}

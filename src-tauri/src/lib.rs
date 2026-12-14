@@ -30,6 +30,7 @@ pub fn run() {
             commands::cancel,
             commands::restart,
             commands::open_source,
+            commands::levels,
             commands::pause,
             commands::resume,
             commands::stop,

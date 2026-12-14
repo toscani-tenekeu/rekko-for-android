@@ -143,6 +143,22 @@ function Segments<T extends string | number>(props: { value: T; options: readonl
   );
 }
 
+/** One live level: a bar on a loudness scale (about -50 dB to 0 dB). */
+function Level(props: { icon: JSX.Element; value: number; label: string }) {
+  const pct = () => {
+    const v = Math.max(props.value, 1e-5);
+    return Math.max(0, Math.min(100, ((20 * Math.log10(v) + 50) / 50) * 100));
+  };
+  return (
+    <div class="level" title={props.label}>
+      <span class="level-ic">{props.icon}</span>
+      <span class="level-bar">
+        <span class="level-fill" classList={{ hot: props.value > 0.9 }} style={{ width: `${pct()}%` }} />
+      </span>
+    </div>
+  );
+}
+
 function Thumb(props: { id: number; name?: string }) {
   const sound = () => props.name?.toLowerCase().endsWith(".m4a") ?? false;
   const [url] = createResource(() => (sound() ? null : props.id), (id) => api.thumbnail(id).catch(() => ""));
@@ -212,6 +228,27 @@ export default function App() {
       // Not on Android (a desktop preview): nothing to ask.
     }
   };
+
+  // Live sound levels while recording on the Record tab, as on the desktop.
+  const [levels, setLevels] = createSignal<{ mic: number; device: number }>({ mic: -1, device: -1 });
+  createEffect(() => {
+    if (tab() !== "record" || phase() !== "recording") {
+      setLevels({ mic: -1, device: -1 });
+      return;
+    }
+    const t = window.setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const l = await api.levels();
+        // Rise at once, fall gently.
+        setLevels((p) => ({
+          mic: l.mic < 0 ? -1 : Math.max(l.mic, p.mic * 0.8),
+          device: l.device < 0 ? -1 : Math.max(l.device, p.device * 0.8),
+        }));
+      } catch {}
+    }, 120);
+    onCleanup(() => clearInterval(t));
+  });
 
   // A smooth clock between status answers.
   const [now, setNow] = createSignal(performance.now());
@@ -475,6 +512,16 @@ export default function App() {
                   </Show>
                 </button>
               </div>
+              <Show when={levels().mic >= 0 || levels().device >= 0}>
+                <div class="levels" aria-label="Sound levels">
+                  <Show when={levels().device >= 0}>
+                    <Level icon={<IconSpeaker />} value={levels().device} label="Phone sound" />
+                  </Show>
+                  <Show when={levels().mic >= 0}>
+                    <Level icon={<IconMic />} value={levels().mic} label="Microphone" />
+                  </Show>
+                </div>
+              </Show>
               <button type="button" class="summary" onClick={() => setTab("settings")} disabled={recording()}>
                 {summary(settings(), device()?.hevc)}
               </button>
