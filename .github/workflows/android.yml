@@ -24,24 +24,25 @@ jobs:
       # ABIs in the APK: phones (arm64, older 32-bit arm) and the emulator (x86_64).
       TARGETS: aarch64 armv7 x86_64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Android NDK
+      # The runner image ships the Android SDK and NDK.
+      - name: Android SDK and NDK
         run: |
           echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          echo "Using NDK $ANDROID_NDK_LATEST_HOME"
+          echo "SDK: $ANDROID_HOME"
+          echo "NDK: $ANDROID_NDK_LATEST_HOME"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
