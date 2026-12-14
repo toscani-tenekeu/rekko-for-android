@@ -38,6 +38,10 @@ export type Status = {
   lastSaved?: Saved;
   error?: string;
   launchAction?: string;
+  /** An area screenshot waits for its area to be chosen. */
+  crop?: boolean;
+  shooting?: boolean;
+  lastShot?: Saved;
 };
 
 export type Recording = {
@@ -48,7 +52,11 @@ export type Recording = {
   width: number;
   height: number;
   dateMs: number;
+  audio?: boolean;
+  image?: boolean;
 };
+
+export type CropPreview = { url: string; width: number; height: number };
 
 /** The message of a failed command, for showing to the user. */
 export function errorText(e: unknown): string {
@@ -76,5 +84,11 @@ export const api = {
   thumbnail: (id: number) => invoke<{ url: string }>("thumbnail", { id }).then((r) => r.url),
   open: (id: number) => invoke("open_recording", { id }),
   share: (ids: number[]) => invoke("share_recording", { ids }),
+  screenshot: (area: boolean) => invoke("screenshot", { area }),
+  cropPreview: () => invoke<CropPreview>("crop_preview"),
+  cropSave: (r: { x: number; y: number; w: number; h: number }) => invoke<Saved>("crop_save", r),
+  cropDiscard: () => invoke("crop_discard"),
+  checkUpdate: () => invoke<{ tag: string; available: boolean }>("check_update"),
+  openUpdate: () => invoke("open_update"),
   remove: (ids: number[]) => invoke<{ deleted: number; confirmed?: boolean }>("delete_recordings", { ids }),
 };

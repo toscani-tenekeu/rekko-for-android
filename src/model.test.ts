@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   androidName,
   savedTo,
+  isNewer,
+  soundShort,
+  qualityShort,
   DEFAULT_SETTINGS,
   formatDuration,
   formatSize,
@@ -93,4 +96,17 @@ test("androidName names the version", () => {
 test("savedTo names the folder by file type", () => {
   assert.equal(savedTo("Rekko 2026.m4a"), "Saved to Music/Rekko");
   assert.equal(savedTo("Rekko 2026.mp4"), "Saved to Movies/Rekko");
+});
+
+test("isNewer compares release tags with the app version", () => {
+  assert.equal(isNewer("v0.5.1", "0.5.0"), true);
+  assert.equal(isNewer("v0.5.0", "0.5.0"), false);
+  assert.equal(isNewer("v0.4.9", "0.5.0"), false);
+  assert.equal(isNewer("v1.0.0", "0.9.12"), true);
+  assert.equal(isNewer("", "0.5.0"), false);
+});
+
+test("short labels for the home screen", () => {
+  assert.equal(soundShort("mic"), "Mic");
+  assert.equal(qualityShort({ ...DEFAULT_SETTINGS, resolution: "1080", fps: 30 }), "1080p · 30");
 });

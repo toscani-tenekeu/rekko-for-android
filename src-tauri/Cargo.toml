@@ -1,6 +1,6 @@
 [package]
 name = "rekko-android"
-version = "0.4.1"
+version = "0.5.0"
 description = "Screen recorder for Android"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/toscani-tenekeu/rekko-for-android"

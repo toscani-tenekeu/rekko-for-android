@@ -39,6 +39,20 @@ class IdsArgs {
   var ids: LongArray = LongArray(0)
 }
 
+@InvokeArg
+class ShotArgs {
+  var area: Boolean = false
+  var name: String = "Rekko.png"
+}
+
+@InvokeArg
+class CropArgs {
+  var x: Double = 0.0
+  var y: Double = 0.0
+  var w: Double = 1.0
+  var h: Double = 1.0
+}
+
 @TauriPlugin(
   permissions = [
     Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
@@ -50,6 +64,7 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   private var pending: Plan? = null
   private var askedNotifications = false
   private var deleteCount = 0
+  @Volatile private var updateUrl: String? = null
 
   init {
     RecorderState.attach(activity)
@@ -218,7 +233,8 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject("The screen capture isn't ready. Try again.")
       return
     }
-    val hide = RecorderState.plan?.hideOnStart == true
+    // Sound only has no picture to keep Rekko out of, so Rekko stays open.
+    val hide = RecorderState.plan?.let { it.hideOnStart && it.video } == true
     main.post {
       if (hide) activity.moveTaskToBack(true)
       // Let the home screen come up first, so Rekko isn't in the first frames.
@@ -302,6 +318,16 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
       o.put("launchAction", it)
       RecorderState.launchAction = null
     }
+    o.put("crop", ShotState.pending != null)
+    o.put("shooting", ShotState.busy)
+    ShotState.lastShot?.let {
+      o.put("lastShot", savedJson(it))
+      ShotState.lastShot = null
+    }
+    ShotState.error?.let {
+      o.put("error", it)
+      ShotState.error = null
+    }
     return o
   }
 
@@ -310,6 +336,109 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     .put("name", s.name)
     .put("durationMs", s.durationMs)
     .put("size", s.size)
+
+  // ---------- screenshots ----------
+
+  @Command
+  fun screenshot(invoke: Invoke) {
+    if (RecorderState.phase != Phase.IDLE) {
+      invoke.reject("Stop the recording first, then take the screenshot.")
+      return
+    }
+    if (ShotState.busy) {
+      invoke.reject("A screenshot is already being taken.")
+      return
+    }
+    val args = invoke.parseArgs(ShotArgs::class.java)
+    ShotState.area = args.area
+    ShotState.name = args.name
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotifications &&
+      getPermissionState("notifications") != PermissionState.GRANTED
+    ) {
+      askedNotifications = true
+      requestPermissionForAlias("notifications", invoke, "afterShotNotifications")
+    } else {
+      askShotConsent(invoke)
+    }
+  }
+
+  @PermissionCallback
+  fun afterShotNotifications(invoke: Invoke) {
+    askShotConsent(invoke)
+  }
+
+  private fun askShotConsent(invoke: Invoke) {
+    val mpm = activity.getSystemService(MediaProjectionManager::class.java)
+    startActivityForResult(invoke, mpm.createScreenCaptureIntent(), "afterShotConsent")
+  }
+
+  @ActivityCallback
+  fun afterShotConsent(invoke: Invoke, result: ActivityResult) {
+    val data = result.data
+    if (result.resultCode != Activity.RESULT_OK || data == null) {
+      invoke.reject("Screenshot wasn't allowed.", "denied")
+      return
+    }
+    ShotState.consentCode = result.resultCode
+    ShotState.consentData = data
+    ShotState.busy = true
+    try {
+      ContextCompat.startForegroundService(activity, Intent(activity, ShotService::class.java).setAction(ShotService.ACTION_SHOT))
+    } catch (e: Exception) {
+      ShotState.busy = false
+      ShotState.consentData = null
+      invoke.reject("Rekko couldn't take the screenshot: ${e.message}")
+      return
+    }
+    // Step aside, so the screenshot shows what's behind Rekko.
+    main.post { activity.moveTaskToBack(true) }
+    invoke.resolve(JSObject())
+  }
+
+  /** The screenshot waiting for its area, as a smaller JPEG for the app to show. */
+  @Command
+  fun cropPreview(invoke: Invoke) = background(invoke) {
+    val bmp = ShotState.pending ?: throw IllegalStateException("No screenshot is waiting.")
+    val scale = minOf(1f, 1280f / maxOf(bmp.width, bmp.height))
+    val small = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+    val buf = java.io.ByteArrayOutputStream()
+    small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, buf)
+    if (small !== bmp) small.recycle()
+    JSObject()
+      .put("url", "data:image/jpeg;base64," + android.util.Base64.encodeToString(buf.toByteArray(), android.util.Base64.NO_WRAP))
+      .put("width", bmp.width)
+      .put("height", bmp.height)
+  }
+
+  @Command
+  fun cropSave(invoke: Invoke) {
+    val a = invoke.parseArgs(CropArgs::class.java)
+    background(invoke) {
+      val bmp = ShotState.pending ?: throw IllegalStateException("No screenshot is waiting.")
+      val x = (a.x * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+      val y = (a.y * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+      val w = (a.w * bmp.width).toInt().coerceIn(1, bmp.width - x)
+      val h = (a.h * bmp.height).toInt().coerceIn(1, bmp.height - y)
+      val part = android.graphics.Bitmap.createBitmap(bmp, x, y, w, h)
+      val saved = try {
+        Recordings.saveImage(activity, ShotState.pendingName, part)
+      } finally {
+        if (part !== bmp) part.recycle()
+      }
+      ShotState.pending = null
+      bmp.recycle()
+      ShotService.cancelDone(activity)
+      savedJson(saved)
+    }
+  }
+
+  @Command
+  fun cropDiscard(invoke: Invoke) {
+    ShotState.pending?.recycle()
+    ShotState.pending = null
+    ShotService.cancelDone(activity)
+    invoke.resolve(JSObject())
+  }
 
   // ---------- recordings ----------
 
@@ -332,6 +461,52 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
         .put("mic", RecorderState.micLevel.toDouble())
         .put("device", RecorderState.deviceLevel.toDouble())
     )
+  }
+
+  /** Asks GitHub for Rekko's newest release: `{ tag, page, apk }`. */
+  @Command
+  fun checkUpdate(invoke: Invoke) = background(invoke) {
+    val conn = java.net.URL(LATEST_URL).openConnection() as java.net.HttpURLConnection
+    try {
+      conn.connectTimeout = 8000
+      conn.readTimeout = 8000
+      conn.setRequestProperty("Accept", "application/vnd.github+json")
+      conn.setRequestProperty("User-Agent", "Rekko-Android")
+      if (conn.responseCode != 200) throw IllegalStateException("GitHub answered ${conn.responseCode}.")
+      val json = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+      val page = json.optString("html_url")
+      var apk = ""
+      val assets = json.optJSONArray("assets")
+      if (assets != null) {
+        for (i in 0 until assets.length()) {
+          val u = assets.getJSONObject(i).optString("browser_download_url")
+          if (u.endsWith(".apk")) apk = u
+        }
+      }
+      // Only Rekko's own releases on GitHub are ever opened.
+      updateUrl = listOf(apk, page).firstOrNull { it.startsWith(RELEASES_PREFIX) }
+      JSObject().put("tag", json.optString("tag_name")).put("available", updateUrl != null)
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  /** Opens the download of the release found by checkUpdate. */
+  @Command
+  fun openUpdate(invoke: Invoke) {
+    val url = updateUrl
+    if (url == null) {
+      invoke.reject("Check for updates first.")
+      return
+    }
+    main.post {
+      try {
+        activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        invoke.resolve(JSObject())
+      } catch (e: Exception) {
+        invoke.reject("No browser on this phone can open the download.")
+      }
+    }
   }
 
   /** Opens Rekko's source code on GitHub (a fixed address) in the browser. */
@@ -408,3 +583,5 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
 }
 
 private const val SOURCE_URL = "https://github.com/toscani-tenekeu/rekko-for-android"
+private const val LATEST_URL = "https://api.github.com/repos/toscani-tenekeu/rekko-for-android/releases/latest"
+private const val RELEASES_PREFIX = "https://github.com/toscani-tenekeu/rekko-for-android/releases/"

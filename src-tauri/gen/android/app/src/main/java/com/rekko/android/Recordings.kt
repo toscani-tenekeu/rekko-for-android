@@ -24,18 +24,63 @@ object Recordings {
   val FOLDER = Environment.DIRECTORY_MOVIES + "/Rekko"
   /** Sound-only recordings (.m4a), like the desktop's Music folder. */
   val AUDIO_FOLDER = Environment.DIRECTORY_MUSIC + "/Rekko"
+  /** Screenshots, like the desktop's Pictures folder. */
+  val PICTURES_FOLDER = Environment.DIRECTORY_PICTURES + "/Rekko"
 
   class Output(val uri: Uri, val pfd: ParcelFileDescriptor, val name: String)
 
   private fun collection(): Uri = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
   private fun audioCollection(): Uri = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+  private fun imageCollection(): Uri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
   /** Ids are unique across the media library; a sound-only recording is in the audio collection. */
   @Volatile private var audioIds: Set<Long> = emptySet()
+  @Volatile private var imageIds: Set<Long> = emptySet()
 
-  fun uri(id: Long): Uri = ContentUris.withAppendedId(if (id in audioIds) audioCollection() else collection(), id)
+  fun uri(id: Long): Uri = ContentUris.withAppendedId(
+    when (id) {
+      in audioIds -> audioCollection()
+      in imageIds -> imageCollection()
+      else -> collection()
+    }, id
+  )
 
-  private fun mime(id: Long) = if (id in audioIds) "audio/mp4" else "video/mp4"
+  private fun mime(id: Long) = when (id) {
+    in audioIds -> "audio/mp4"
+    in imageIds -> "image/png"
+    else -> "video/mp4"
+  }
+
+  /** Saves a screenshot as a PNG in Pictures/Rekko. */
+  fun saveImage(ctx: Context, name: String, bmp: Bitmap): Saved {
+    val values = ContentValues().apply {
+      put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+      put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+      put(MediaStore.MediaColumns.RELATIVE_PATH, PICTURES_FOLDER)
+      put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }
+    val uri = ctx.contentResolver.insert(imageCollection(), values)
+      ?: throw IllegalStateException("the media library refused a new picture")
+    try {
+      ctx.contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        ?: throw IllegalStateException("can't open the new picture")
+      ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+    } catch (e: Exception) {
+      ctx.contentResolver.delete(uri, null, null)
+      throw e
+    }
+    var size = 0L
+    var saved = name
+    ctx.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+      if (c.moveToFirst()) {
+        size = c.getLong(0)
+        saved = c.getString(1) ?: name
+      }
+    }
+    val id = ContentUris.parseId(uri)
+    imageIds = imageIds + id
+    return Saved(id, saved, 0, size)
+  }
 
   /** A new, hidden (pending) file for a recording: a video, or sound only. */
   fun create(ctx: Context, name: String, audioOnly: Boolean = false): Output {
@@ -78,39 +123,47 @@ object Recordings {
     try { ctx.contentResolver.delete(out.uri, null, null) } catch (_: Exception) {}
   }
 
-  /** Rekko's recordings (videos and sound only), newest first. */
+  /** Rekko's recordings (videos, sound only and screenshots), newest first. */
   fun list(ctx: Context): JSArray {
     val rows = ArrayList<JSObject>()
     val audio = HashSet<Long>()
-    for (sound in listOf(false, true)) {
+    val images = HashSet<Long>()
+    for (kind in listOf("video", "audio", "image")) {
+      val image = kind == "image"
       val cols = arrayOf(
         MediaStore.MediaColumns._ID,
         MediaStore.MediaColumns.DISPLAY_NAME,
         MediaStore.MediaColumns.SIZE,
-        MediaStore.MediaColumns.DURATION,
         MediaStore.MediaColumns.WIDTH,
         MediaStore.MediaColumns.HEIGHT,
         MediaStore.MediaColumns.DATE_ADDED,
-      )
+      ) + (if (image) emptyArray<String>() else arrayOf(MediaStore.MediaColumns.DURATION))
+      val (where, folder) = when (kind) {
+        "audio" -> audioCollection() to AUDIO_FOLDER
+        "image" -> imageCollection() to PICTURES_FOLDER
+        else -> collection() to FOLDER
+      }
       try {
         ctx.contentResolver.query(
-          if (sound) audioCollection() else collection(), cols,
-          "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("${if (sound) AUDIO_FOLDER else FOLDER}/%"),
+          where, cols,
+          "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("$folder/%"),
           null
         )?.use { c ->
           while (c.moveToNext()) {
             val id = c.getLong(0)
-            if (sound) audio.add(id)
+            if (kind == "audio") audio.add(id)
+            if (image) images.add(id)
             rows.add(
               JSObject()
                 .put("id", id)
                 .put("name", c.getString(1) ?: "")
                 .put("size", c.getLong(2))
-                .put("durationMs", c.getLong(3))
-                .put("width", c.getInt(4))
-                .put("height", c.getInt(5))
-                .put("dateMs", c.getLong(6) * 1000)
-                .put("audio", sound)
+                .put("durationMs", if (image) 0L else c.getLong(6))
+                .put("width", c.getInt(3))
+                .put("height", c.getInt(4))
+                .put("dateMs", c.getLong(5) * 1000)
+                .put("audio", kind == "audio")
+                .put("image", image)
             )
           }
         }
@@ -119,9 +172,10 @@ object Recordings {
       }
     }
     audioIds = audio
+    imageIds = images
     val out = JSArray()
     for (r in rows.sortedByDescending { it.getLong("dateMs") }) {
-      if (r.getLong("durationMs") <= 0) r.put("durationMs", probeDuration(ctx, r.getLong("id")))
+      if (!r.getBoolean("image") && r.getLong("durationMs") <= 0) r.put("durationMs", probeDuration(ctx, r.getLong("id")))
       out.put(r)
     }
     return out

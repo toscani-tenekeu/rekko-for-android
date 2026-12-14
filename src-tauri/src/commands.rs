@@ -140,3 +140,53 @@ pub async fn delete_recordings(rec: State<'_, Recorder<tauri::Wry>>, ids: Vec<i6
     }
     rec.call("delete", json!({ "ids": ids })).await
 }
+
+// ---------- screenshots (full screen or an area), as on the desktop ----------
+
+fn shot_name() -> String {
+    format!("Rekko {}.png", chrono::Local::now().format("%Y-%m-%d %H-%M-%S"))
+}
+
+/// Takes a screenshot of what's behind Rekko. `area`: the app then opens on the
+/// picture to choose the part to keep.
+#[tauri::command]
+pub async fn screenshot(rec: State<'_, Recorder<tauri::Wry>>, area: bool) -> Res<Value> {
+    rec.call("screenshot", json!({ "area": area, "name": shot_name() })).await
+}
+
+/// The picture waiting for its area to be chosen: `{ url, width, height }`.
+#[tauri::command]
+pub async fn crop_preview(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
+    rec.call("cropPreview", json!({})).await
+}
+
+/// Saves the chosen area, given as fractions (0 to 1) of the picture.
+#[tauri::command]
+pub async fn crop_save(rec: State<'_, Recorder<tauri::Wry>>, x: f64, y: f64, w: f64, h: f64) -> Res<Value> {
+    let c = |v: f64| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let (x, y) = (c(x), c(y));
+    let (w, h) = (c(w).min(1.0 - x), c(h).min(1.0 - y));
+    if w <= 0.0 || h <= 0.0 {
+        return Err("Choose a bigger area.".into());
+    }
+    rec.call("cropSave", json!({ "x": x, "y": y, "w": w, "h": h })).await
+}
+
+#[tauri::command]
+pub async fn crop_discard(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
+    rec.call("cropDiscard", json!({})).await
+}
+
+// ---------- updates ----------
+
+/// The newest release on GitHub: `{ tag, available }`.
+#[tauri::command]
+pub async fn check_update(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
+    rec.call("checkUpdate", json!({})).await
+}
+
+/// Opens the download of the release that `check_update` found.
+#[tauri::command]
+pub async fn open_update(rec: State<'_, Recorder<tauri::Wry>>) -> Res<Value> {
+    rec.call("openUpdate", json!({})).await
+}

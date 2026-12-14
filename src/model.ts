@@ -131,3 +131,26 @@ export function androidName(sdk: number): string {
 export function savedTo(name: string | undefined): string {
   return name?.toLowerCase().endsWith(".m4a") ? "Saved to Music/Rekko" : "Saved to Movies/Rekko";
 }
+
+/** True when `latest` (like "v0.5.1") is a newer version than `current` (like "0.5.0"). */
+export function isNewer(latest: string, current: string): boolean {
+  const parts = (v: string) => v.trim().replace(/^v/i, "").split(/[.-]/).slice(0, 3).map((n) => parseInt(n, 10) || 0);
+  const a = parts(latest);
+  const b = parts(current);
+  if (!latest.trim() || !current.trim()) return false;
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  }
+  return false;
+}
+
+/** A word or two for the sound choice, for the home screen. */
+export function soundShort(a: AudioSource): string {
+  return { device: "Phone", mic: "Mic", both: "Phone + mic", none: "Muted" }[a] ?? a;
+}
+
+/** Size and frame rate in a few characters, for the home screen. */
+export function qualityShort(s: Settings): string {
+  const size = RESOLUTIONS.find((r) => r.id === s.resolution)?.label ?? s.resolution;
+  return `${size} · ${s.fps}`;
+}

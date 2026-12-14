@@ -13,6 +13,8 @@ hardware video encoder.
 - Records phone sound, the microphone, or both, mixed into one track.
 - Sound only (video off): saves an .m4a in Music/Rekko.
 - Live sound levels while recording.
+- Screenshots: full screen or an area, saved in Pictures/Rekko.
+- Update check against the latest GitHub release.
 - Pause and resume, start over, a countdown, and an option to go to the home screen on start.
 - Stop or pause from the notification, or start and stop from a Quick Settings tile.
 - A library of recordings with thumbnails, playback, sharing and deleting.

@@ -752,3 +752,212 @@ h2 {
 .level-fill.hot {
   background: var(--red);
 }
+
+/* ---------- home screen bottom: mode switch and option chips ---------- */
+
+.dock {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: in 0.2s ease-out;
+}
+
+.mode {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--surface);
+}
+.mode button {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--ink-3);
+  transition: color 0.2s;
+}
+.mode button.on {
+  color: var(--ink);
+}
+.mode-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: 12px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: transform 0.25s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+.mode-pill.right {
+  transform: translateX(100%);
+}
+
+.chips {
+  display: flex;
+  gap: 8px;
+}
+.chip {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 6px;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink-2);
+  transition: background 0.15s;
+}
+.chip:active {
+  background: var(--surface-2);
+}
+.chip-ic {
+  display: grid;
+  color: var(--ink);
+}
+.chip-text {
+  max-width: 100%;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- option sheets ---------- */
+
+.sheet-title {
+  margin: 0 0 14px;
+  font-size: 17px;
+  font-weight: 700;
+}
+.sheet .group {
+  margin-bottom: 4px;
+}
+.sheet-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.sheet-note {
+  margin: 14px 0 0 !important;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.link-btn {
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.link-btn.more {
+  display: block;
+  margin: 4px auto 0;
+  padding: 8px;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 104px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.tile svg {
+  width: 30px;
+  height: 30px;
+}
+.tile:active {
+  background: var(--line);
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* ---------- choosing a screenshot's area ---------- */
+
+.cropper {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 14px 16px;
+  background: #000;
+  animation: fade 0.15s ease-out;
+}
+.crop-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.crop-stage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+}
+.crop-frame {
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.crop-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.crop-sel {
+  position: absolute;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.55);
+}
+.crop-h {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+}
+.crop-h::after {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  background: #fff;
+}
+.crop-h.nw { left: -14px; top: -14px; }
+.crop-h.ne { right: -14px; top: -14px; }
+.crop-h.sw { left: -14px; bottom: -14px; }
+.crop-h.se { right: -14px; bottom: -14px; }
+.crop-btns .btn.primary {
+  background: var(--red);
+  color: #fff;
+}

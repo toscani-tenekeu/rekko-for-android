@@ -40,6 +40,12 @@ pub fn run() {
             commands::open_recording,
             commands::share_recording,
             commands::delete_recordings,
+            commands::screenshot,
+            commands::crop_preview,
+            commands::crop_save,
+            commands::crop_discard,
+            commands::check_update,
+            commands::open_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rekko");

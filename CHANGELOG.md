@@ -4,6 +4,18 @@ All notable changes to Rekko for Android are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- Screenshots, as on the desktop: full screen, or an area you choose by dragging a frame. Saved as PNG in Pictures/Rekko and listed with the recordings.
+- Update check: Rekko asks GitHub for its newest release at start and offers to download it. Also under Settings > About > Updates.
+
+### Changed
+
+- Simpler bottom of the Record tab: a clear Video / Audio switch and three small buttons (Sound, Quality, Screenshot) that open their options in a sheet.
+- Recording sound only (microphone or phone sound) keeps Rekko open: it doesn't step aside, since there's no picture to keep it out of.
+
 ## [0.4.1] - 2026-12-14
 
 ### Fixed

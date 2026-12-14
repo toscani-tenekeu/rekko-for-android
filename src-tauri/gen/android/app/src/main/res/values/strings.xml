@@ -12,4 +12,11 @@
     <string name="action_restart">Start over</string>
     <string name="tile_record">Tap to record</string>
     <string name="tile_stop">Tap to stop</string>
+    <string name="channel_shot_work">Taking screenshots</string>
+    <string name="channel_shots">Screenshots</string>
+    <string name="notif_shooting">Taking a screenshot</string>
+    <string name="notif_shot_saved">Screenshot saved</string>
+    <string name="notif_shot_saved_text">In Pictures/Rekko. Tap to open it.</string>
+    <string name="notif_shot_area">Choose the area to keep</string>
+    <string name="notif_shot_area_text">Tap to open Rekko and crop the screenshot.</string>
 </resources>
