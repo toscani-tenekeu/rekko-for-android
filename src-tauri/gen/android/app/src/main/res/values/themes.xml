@@ -1,0 +1,7 @@
+<resources>
+    <!-- Rekko is dark only, like Rekko for Windows. -->
+    <style name="Theme.rekko_android" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/rekko_bg</item>
+        <item name="colorPrimary">@color/rekko_red</item>
+    </style>
+</resources>

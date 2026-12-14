@@ -1,0 +1,11 @@
+[package]
+name = "rekko-core"
+version = "0.1.0"
+description = "Rekko for Android: settings and recording plans, free of Android and Tauri so they can be tested anywhere"
+license = "AGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.85"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

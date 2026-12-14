@@ -1,0 +1,175 @@
+name: Android
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Tests and Android build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # creates the tag and the release for a new version
+    env:
+      # ABIs in the APK: phones (arm64, older 32-bit arm) and the emulator (x86_64).
+      TARGETS: aarch64 armv7 x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Android NDK
+        run: |
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "Using NDK $ANDROID_NDK_LATEST_HOME"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Check the version and the changelog
+        run: |
+          version=$(jq -r .version package.json)
+          tauri=$(jq -r .version src-tauri/tauri.conf.json)
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          if [ "$tauri" != "$version" ] || [ "$cargo" != "$version" ]; then
+            echo "::error::Versions differ: package.json $version, tauri.conf.json $tauri, Cargo.toml $cargo."
+            exit 1
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$version]' section."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Type-check the UI
+        run: npx tsc --noEmit
+
+      - name: UI tests
+        run: npm test
+
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test -p rekko-core --locked
+
+      # Release signing key: the repository secrets when they're set. Without
+      # them, a throwaway key made for this run signs the APK so it installs,
+      # and the release says it is a test build.
+      - name: Signing key
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ks="$RUNNER_TEMP/release.jks"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$ks"
+            store_pw="$KEYSTORE_PASSWORD"
+            alias="$KEY_ALIAS"
+            key_pw="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            echo "kind=release" >> "$GITHUB_OUTPUT"
+          else
+            store_pw=$(openssl rand -hex 24)
+            alias=rekko-test
+            key_pw="$store_pw"
+            echo "::add-mask::$store_pw"
+            keytool -genkeypair -v -keystore "$ks" -storetype PKCS12 -alias "$alias" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$store_pw" -keypass "$key_pw" \
+              -dname "CN=Rekko test build" >/dev/null 2>&1
+            echo "kind=test" >> "$GITHUB_OUTPUT"
+            echo "::warning::No release keystore in the repository secrets: this APK is signed with a throwaway test key."
+          fi
+          {
+            echo "storeFile=$ks"
+            echo "storePassword=$store_pw"
+            echo "keyAlias=$alias"
+            echo "keyPassword=$key_pw"
+          } > src-tauri/gen/android/keystore.properties
+
+      - name: Build the APK and the App Bundle
+        run: npx tauri android build --ci --apk --aab --target $TARGETS
+
+      - name: Collect the files
+        id: files
+        run: |
+          mkdir -p release
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*universal-release*.apk' | head -1)
+          aab=$(find src-tauri/gen/android/app/build/outputs/bundle -name '*.aab' | head -1)
+          [ -n "$apk" ] || { echo "::error::No APK was built."; exit 1; }
+          suffix=""
+          [ "${{ steps.signing.outputs.kind }}" = "test" ] && suffix="_test-signed"
+          cp "$apk" "release/Rekko_${VERSION}_android${suffix}.apk"
+          [ -n "$aab" ] && cp "$aab" "release/Rekko_${VERSION}_android${suffix}.aab"
+          rm -f src-tauri/gen/android/keystore.properties
+          ls -l release
+          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "release/Rekko_${VERSION}_android${suffix}.apk" | head -3 || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rekko_${{ env.VERSION }}_android
+          path: release/*
+          if-no-files-found: error
+
+      # A push to master whose version has no tag yet publishes that version:
+      # the tag, the release (notes from CHANGELOG.md) and the files.
+      - name: Publish the release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref_type == 'tag')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ steps.signing.outputs.kind }}
+        run: |
+          tag="v$VERSION"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            [ "${{ github.ref_name }}" = "$tag" ] || { echo "::error::Tag ${{ github.ref_name }} doesn't match the app version $VERSION."; exit 1; }
+          elif gh api "repos/${{ github.repository }}/git/ref/tags/$tag" --silent 2>/dev/null; then
+            echo "$tag already exists, so this push publishes nothing. Raise the version to publish."
+            exit 0
+          fi
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if [ "$KIND" = "test" ]; then
+            {
+              echo
+              echo "> **Test build.** This APK is signed with a temporary key made for this build, not with Rekko's release key. It installs and runs normally, but a later properly signed version can't update it: uninstall this one first."
+            } >> notes.md
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release/* --clobber
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            gh release create "$tag" release/* --title "Rekko for Android $VERSION" --notes-file notes.md --verify-tag --latest
+          else
+            gh release create "$tag" release/* --title "Rekko for Android $VERSION" --notes-file notes.md --target "${{ github.sha }}" --latest
+          fi

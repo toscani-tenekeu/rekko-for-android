@@ -1,0 +1,356 @@
+// Rekko for Android: the Kotlin side of the Rust commands. It does only what
+// needs Android: permissions, the screen capture consent, the recording
+// service, the media library and sharing.
+package com.rekko.android
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.media.MediaCodecList
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.core.content.ContextCompat
+import app.tauri.PermissionState
+import app.tauri.annotation.ActivityCallback
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+@InvokeArg
+class IdArgs {
+  var id: Long = 0
+}
+
+@InvokeArg
+class IdsArgs {
+  var ids: LongArray = LongArray(0)
+}
+
+@TauriPlugin(
+  permissions = [
+    Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
+    Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications"),
+  ]
+)
+class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
+  private val main = Handler(Looper.getMainLooper())
+  private var pending: Plan? = null
+  private var askedNotifications = false
+  private var deleteCount = 0
+
+  init {
+    RecorderState.attach(activity)
+  }
+
+  /** Runs `work` off the UI thread and answers with its result or its error. */
+  private fun background(invoke: Invoke, work: () -> JSObject) {
+    thread(name = "rekko-cmd") {
+      try {
+        invoke.resolve(work())
+      } catch (e: Exception) {
+        Log.w(TAG, "${invoke.command}: $e")
+        invoke.reject(e.message ?: e.toString())
+      }
+    }
+  }
+
+  @Command
+  fun deviceInfo(invoke: Invoke) {
+    val (w, h) = screenSize()
+    val hevc = try {
+      MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+        info.isEncoder && info.isHardwareAccelerated &&
+          info.supportedTypes.any { it.equals("video/hevc", ignoreCase = true) }
+      }
+    } catch (_: Exception) {
+      false
+    }
+    invoke.resolve(
+      JSObject()
+        .put("width", w)
+        .put("height", h)
+        .put("densityDpi", activity.resources.displayMetrics.densityDpi)
+        .put("sdk", Build.VERSION.SDK_INT)
+        .put("hevc", hevc)
+        .put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
+    )
+  }
+
+  /** The whole screen in pixels, as it's turned right now. */
+  private fun screenSize(): Pair<Int, Int> {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val b = activity.windowManager.maximumWindowMetrics.bounds
+      Pair(b.width(), b.height())
+    } else {
+      val m = android.util.DisplayMetrics()
+      @Suppress("DEPRECATION")
+      activity.windowManager.defaultDisplay.getRealMetrics(m)
+      Pair(m.widthPixels, m.heightPixels)
+    }
+  }
+
+  // ---------- starting: microphone, notifications, consent, service ----------
+
+  @Command
+  fun prepare(invoke: Invoke) {
+    if (RecorderState.phase != Phase.IDLE) {
+      invoke.reject("Rekko is already recording.")
+      return
+    }
+    val plan = invoke.parseArgs(Plan::class.java)
+    pending = plan
+    RecorderState.audioDenied = false
+    RecorderState.setPhase(Phase.PREPARING)
+    if ((plan.mic || plan.deviceAudio) && getPermissionState("microphone") != PermissionState.GRANTED) {
+      requestPermissionForAlias("microphone", invoke, "afterMicrophone")
+    } else {
+      askNotifications(invoke)
+    }
+  }
+
+  @PermissionCallback
+  fun afterMicrophone(invoke: Invoke) {
+    if (getPermissionState("microphone") != PermissionState.GRANTED) {
+      // Record the screen anyway, without sound, and say so in the app.
+      pending?.let {
+        it.mic = false
+        it.deviceAudio = false
+      }
+      RecorderState.audioDenied = true
+    }
+    askNotifications(invoke)
+  }
+
+  private fun askNotifications(invoke: Invoke) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotifications &&
+      getPermissionState("notifications") != PermissionState.GRANTED
+    ) {
+      // Asked once per app run: the Stop button lives in the notification.
+      askedNotifications = true
+      requestPermissionForAlias("notifications", invoke, "afterNotifications")
+    } else {
+      askConsent(invoke)
+    }
+  }
+
+  @PermissionCallback
+  fun afterNotifications(invoke: Invoke) {
+    askConsent(invoke)
+  }
+
+  private fun askConsent(invoke: Invoke) {
+    val mpm = activity.getSystemService(MediaProjectionManager::class.java)
+    startActivityForResult(invoke, mpm.createScreenCaptureIntent(), "afterConsent")
+  }
+
+  @ActivityCallback
+  fun afterConsent(invoke: Invoke, result: ActivityResult) {
+    val data = result.data
+    if (result.resultCode != Activity.RESULT_OK || data == null) {
+      RecorderState.setPhase(Phase.IDLE)
+      invoke.reject("Screen recording wasn't allowed.", "denied")
+      return
+    }
+    val ready = CompletableFuture<String?>()
+    RecorderState.plan = pending
+    RecorderState.consentCode = result.resultCode
+    RecorderState.consentData = data
+    RecorderState.prepared = ready
+    try {
+      ContextCompat.startForegroundService(
+        activity,
+        Intent(activity, RecorderService::class.java).setAction(RecorderService.ACTION_PREPARE)
+      )
+    } catch (e: Exception) {
+      RecorderState.setPhase(Phase.IDLE)
+      invoke.reject("Rekko couldn't start recording: ${e.message}")
+      return
+    }
+    thread(name = "rekko-prepare") {
+      val err = try {
+        ready.get(10, TimeUnit.SECONDS)
+      } catch (e: Exception) {
+        "Rekko couldn't start the screen capture."
+      }
+      if (err == null) {
+        invoke.resolve(JSObject().put("audioDenied", RecorderState.audioDenied))
+      } else {
+        RecorderService.instance?.cancel()
+        RecorderState.setPhase(Phase.IDLE)
+        invoke.reject(err)
+      }
+    }
+  }
+
+  /** After the countdown: hide Rekko if asked, then start writing the video. */
+  @Command
+  fun begin(invoke: Invoke) {
+    val service = RecorderService.instance
+    if (service == null || RecorderState.phase != Phase.READY) {
+      invoke.reject("The screen capture isn't ready. Try again.")
+      return
+    }
+    val hide = RecorderState.plan?.hideOnStart == true
+    main.post {
+      if (hide) activity.moveTaskToBack(true)
+      // Let the home screen come up first, so Rekko isn't in the first frames.
+      main.postDelayed({
+        thread(name = "rekko-begin") {
+          val err = service.begin()
+          if (err == null) invoke.resolve(status()) else invoke.reject(err)
+        }
+      }, if (hide) 450L else 0L)
+    }
+  }
+
+  @Command
+  fun cancel(invoke: Invoke) {
+    RecorderService.instance?.cancel()
+    if (!RecorderState.isActive()) RecorderState.setPhase(Phase.IDLE)
+    invoke.resolve(status())
+  }
+
+  @Command
+  fun pause(invoke: Invoke) {
+    RecorderService.instance?.pause()
+    invoke.resolve(status())
+  }
+
+  @Command
+  fun resume(invoke: Invoke) {
+    RecorderService.instance?.resume()
+    invoke.resolve(status())
+  }
+
+  @Command
+  fun stop(invoke: Invoke) {
+    val service = RecorderService.instance
+    if (service == null || !RecorderState.isActive()) {
+      invoke.reject("Rekko isn't recording.")
+      return
+    }
+    val done = service.stopAndSave()
+    thread(name = "rekko-stop") {
+      try {
+        val saved = done.get(30, TimeUnit.SECONDS)
+        if (saved != null) invoke.resolve(savedJson(saved))
+        else invoke.reject(RecorderState.lastError ?: "The recording couldn't be saved.")
+      } catch (e: Exception) {
+        invoke.reject("Saving the recording took too long.")
+      }
+    }
+  }
+
+  @Command
+  fun status(invoke: Invoke) {
+    invoke.resolve(status())
+  }
+
+  private fun status(): JSObject {
+    val o = JSObject()
+      .put("phase", RecorderState.phase.name.lowercase())
+      .put("elapsedMs", RecorderState.elapsedMs())
+      .put("audioDenied", RecorderState.audioDenied)
+    RecorderState.lastSaved?.let { o.put("lastSaved", savedJson(it)) }
+    RecorderState.lastError?.let {
+      o.put("error", it)
+      RecorderState.lastError = null
+    }
+    RecorderState.launchAction?.let {
+      o.put("launchAction", it)
+      RecorderState.launchAction = null
+    }
+    return o
+  }
+
+  private fun savedJson(s: Saved) = JSObject()
+    .put("id", s.id)
+    .put("name", s.name)
+    .put("durationMs", s.durationMs)
+    .put("size", s.size)
+
+  // ---------- recordings ----------
+
+  @Command
+  fun list(invoke: Invoke) = background(invoke) {
+    JSObject().put("items", Recordings.list(activity))
+  }
+
+  @Command
+  fun thumbnail(invoke: Invoke) {
+    val args = invoke.parseArgs(IdArgs::class.java)
+    background(invoke) { JSObject().put("url", Recordings.thumbnail(activity, args.id)) }
+  }
+
+  @Command
+  fun open(invoke: Invoke) {
+    val args = invoke.parseArgs(IdArgs::class.java)
+    main.post {
+      try {
+        activity.startActivity(Recordings.viewIntent(args.id))
+        invoke.resolve(JSObject())
+      } catch (e: Exception) {
+        invoke.reject("No app on this phone can play the video.")
+      }
+    }
+  }
+
+  @Command
+  fun share(invoke: Invoke) {
+    val args = invoke.parseArgs(IdsArgs::class.java)
+    main.post {
+      try {
+        activity.startActivity(Recordings.shareIntent(args.ids))
+        invoke.resolve(JSObject())
+      } catch (e: Exception) {
+        invoke.reject("Couldn't open the share sheet: ${e.message}")
+      }
+    }
+  }
+
+  @Command
+  fun delete(invoke: Invoke) {
+    val args = invoke.parseArgs(IdsArgs::class.java)
+    thread(name = "rekko-delete") {
+      try {
+        val (deleted, needConsent) = Recordings.delete(activity, args.ids)
+        if (needConsent.isEmpty()) {
+          invoke.resolve(JSObject().put("deleted", deleted))
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          // Files from an earlier install of Rekko: Android asks the user first.
+          deleteCount = deleted
+          val sender = android.provider.MediaStore.createDeleteRequest(activity.contentResolver, needConsent).intentSender
+          main.post {
+            startIntentSenderForResult(invoke, IntentSenderRequest.Builder(sender).build(), "afterDeleteConsent")
+          }
+        } else {
+          invoke.reject("Some videos were made by an earlier install of Rekko. Delete them in your gallery app.")
+        }
+      } catch (e: Exception) {
+        invoke.reject("Couldn't delete: ${e.message}")
+      }
+    }
+  }
+
+  @ActivityCallback
+  fun afterDeleteConsent(invoke: Invoke, result: ActivityResult) {
+    invoke.resolve(JSObject().put("deleted", deleteCount).put("confirmed", result.resultCode == Activity.RESULT_OK))
+  }
+
+  companion object {
+    const val TAG = "Rekko"
+  }
+}

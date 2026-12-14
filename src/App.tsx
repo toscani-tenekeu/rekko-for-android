@@ -1,0 +1,666 @@
+import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { api, errorText, type DeviceInfo, type Phase, type Recording, type Saved, type Settings } from "./api";
+import {
+  AUDIO,
+  CODECS,
+  COUNTDOWNS,
+  DEFAULT_SETTINGS,
+  FPS,
+  RESOLUTIONS,
+  formatDuration,
+  formatSize,
+  formatWhen,
+  normalizeSettings,
+  shortName,
+  summary,
+  toggle,
+} from "./model";
+
+type Tab = "record" | "library" | "settings";
+
+/* ---------- icons (1.6px strokes, 20px box, as in Rekko for Windows) ---------- */
+
+const Icon = (props: { children: JSX.Element; size?: number }) => (
+  <svg viewBox="0 0 20 20" width={props.size ?? 22} height={props.size ?? 22} fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    {props.children}
+  </svg>
+);
+const IconRec = () => (
+  <Icon>
+    <circle cx="10" cy="10" r="7" />
+    <circle cx="10" cy="10" r="3" fill="currentColor" stroke="none" />
+  </Icon>
+);
+const IconList = () => (
+  <Icon>
+    <rect x="2.5" y="4" width="6" height="5" rx="1.2" />
+    <rect x="2.5" y="11" width="6" height="5" rx="1.2" />
+    <path d="M11 5.5h6.5M11 8h4M11 12.5h6.5M11 15h4" />
+  </Icon>
+);
+const IconGear = () => (
+  <Icon>
+    <path d="M3 6h8M15 6h2M3 14h2M9 14h8" />
+    <circle cx="13" cy="6" r="2" />
+    <circle cx="7" cy="14" r="2" />
+  </Icon>
+);
+const IconPause = () => (
+  <Icon>
+    <path d="M7.5 5v10M12.5 5v10" />
+  </Icon>
+);
+const IconPlay = (p: { size?: number }) => (
+  <Icon size={p.size}>
+    <path d="M7 4.5v11l8.5-5.5z" fill="currentColor" stroke-linejoin="round" />
+  </Icon>
+);
+const IconShare = () => (
+  <Icon>
+    <path d="M10 3v9.5M6.5 6.5L10 3l3.5 3.5" />
+    <path d="M5.5 9.5H4.5v7h11v-7h-1" />
+  </Icon>
+);
+const IconTrash = () => (
+  <Icon>
+    <path d="M4 6h12M8 6V4h4v2M5.5 6l.8 10h7.4l.8-10" />
+  </Icon>
+);
+const IconClose = () => (
+  <Icon>
+    <path d="M5 5l10 10M15 5L5 15" />
+  </Icon>
+);
+const IconCheck = () => (
+  <Icon size={16}>
+    <path d="M4.5 10.5l3.5 3.5 7.5-8" stroke-width="2" />
+  </Icon>
+);
+const IconMic = () => (
+  <Icon>
+    <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" />
+    <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" />
+  </Icon>
+);
+const IconSpeaker = () => (
+  <Icon>
+    <path d="M3.5 7.5h3l4-3.5v12l-4-3.5h-3z" />
+    <path d="M13.5 7.2a3.5 3.5 0 0 1 0 5.6M15.6 5a6.5 6.5 0 0 1 0 10" />
+  </Icon>
+);
+const IconScreen = () => (
+  <Icon>
+    <rect x="5.5" y="2.5" width="9" height="15" rx="2" />
+    <path d="M9 15h2" />
+  </Icon>
+);
+const IconReset = () => (
+  <Icon>
+    <path d="M4 10a6 6 0 1 0 2-4.5M4 3.5v3h3" />
+  </Icon>
+);
+
+/* ---------- small pieces ---------- */
+
+function Switch(props: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <button type="button" role="switch" class="switch" aria-checked={props.on} aria-label={props.label} disabled={props.disabled} onClick={() => props.onChange(!props.on)} />
+  );
+}
+
+function Segments<T extends string | number>(props: { value: T; options: readonly { id: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; label: string }) {
+  return (
+    <div class="segments" role="radiogroup" aria-label={props.label}>
+      <For each={props.options}>
+        {(o) => (
+          <button type="button" role="radio" aria-checked={props.value === o.id} classList={{ on: props.value === o.id }} disabled={o.disabled} onClick={() => props.onChange(o.id)}>
+            {o.label}
+          </button>
+        )}
+      </For>
+    </div>
+  );
+}
+
+function Thumb(props: { id: number }) {
+  const [url] = createResource(() => props.id, (id) => api.thumbnail(id).catch(() => ""));
+  return (
+    <div class="thumb">
+      <Show when={url()}>
+        <img src={url()} alt="" draggable={false} />
+      </Show>
+      <span class="thumb-play">
+        <IconPlay size={16} />
+      </span>
+    </div>
+  );
+}
+
+/* ---------- app ---------- */
+
+export default function App() {
+  const [tab, setTab] = createSignal<Tab>("record");
+  const [settings, setSettings] = createSignal<Settings>(DEFAULT_SETTINGS);
+  const [device, setDevice] = createSignal<DeviceInfo | null>(null);
+  const [phase, setPhase] = createSignal<Phase>("idle");
+  const [elapsed, setElapsed] = createSignal(0);
+  const [countdown, setCountdown] = createSignal(0);
+  const [busy, setBusy] = createSignal(false);
+  const [last, setLast] = createSignal<Saved | null>(null);
+  const [toast, setToast] = createSignal<{ text: string; bad?: boolean } | null>(null);
+  const [selected, setSelected] = createSignal<number[]>([]);
+  const [confirmDelete, setConfirmDelete] = createSignal(false);
+  const [confirmReset, setConfirmReset] = createSignal(false);
+  const [recordings, { refetch: reloadList, mutate: setRecordings }] = createResource(() => api.list().catch(() => [] as Recording[]));
+
+  let toastTimer: number | undefined;
+  const say = (text: string, bad = false) => {
+    setToast({ text, bad });
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => setToast(null), bad ? 6000 : 3200);
+  };
+
+  const recording = () => phase() === "recording" || phase() === "paused";
+  const paused = () => phase() === "paused";
+
+  // Status: the service can stop by itself (notification, tile, Android), so ask often while recording.
+  let statusAt = 0;
+  const applyStatus = (s: Awaited<ReturnType<typeof api.status>>) => {
+    const was = phase();
+    if (countdown() === 0 && !busy()) setPhase(s.phase);
+    setElapsed(s.elapsedMs);
+    statusAt = performance.now();
+    if (s.lastSaved && s.lastSaved.id !== last()?.id) {
+      setLast(s.lastSaved);
+      if (was === "recording" || was === "paused" || was === "stopping") say("Saved to Movies/Rekko");
+      void reloadList();
+    }
+    if (s.error) say(s.error, true);
+    if (s.launchAction === "record" && s.phase === "idle") void record();
+  };
+  const poll = async () => {
+    try {
+      applyStatus(await api.status());
+    } catch {
+      // Not on Android (a desktop preview): nothing to ask.
+    }
+  };
+
+  // A smooth clock between status answers.
+  const [now, setNow] = createSignal(performance.now());
+  const shownMs = createMemo(() => (phase() === "recording" ? elapsed() + Math.max(0, now() - statusAt) : elapsed()));
+
+  onMount(async () => {
+    try {
+      setSettings(normalizeSettings(await api.getSettings()));
+    } catch {}
+    try {
+      setDevice(await api.deviceInfo());
+    } catch {}
+    await poll();
+    const tick = window.setInterval(() => setNow(performance.now()), 250);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void poll();
+    }, 1000);
+    const onVisible = () => {
+      if (!document.hidden) {
+        void poll();
+        void reloadList();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    onCleanup(() => {
+      clearInterval(tick);
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    });
+  });
+
+  async function save(patch: Partial<Settings>) {
+    const next = normalizeSettings({ ...settings(), ...patch });
+    setSettings(next);
+    try {
+      setSettings(normalizeSettings(await api.setSettings(next)));
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  // ---------- recording ----------
+
+  let cancelCountdown: (() => void) | null = null;
+
+  async function record() {
+    if (busy() || phase() !== "idle") return;
+    setBusy(true);
+    setPhase("preparing");
+    try {
+      const r = await api.prepare();
+      if (r?.audioDenied) say("No microphone permission: recording without sound.", true);
+      const n = settings().countdown;
+      if (n > 0) {
+        const go = await new Promise<boolean>((resolve) => {
+          let left = n;
+          setCountdown(left);
+          const t = window.setInterval(() => {
+            left -= 1;
+            if (left <= 0) {
+              clearInterval(t);
+              setCountdown(0);
+              resolve(true);
+            } else setCountdown(left);
+          }, 1000);
+          cancelCountdown = () => {
+            clearInterval(t);
+            setCountdown(0);
+            resolve(false);
+          };
+        });
+        cancelCountdown = null;
+        if (!go) {
+          await api.cancel().catch(() => {});
+          setPhase("idle");
+          return;
+        }
+      }
+      const s = await api.begin();
+      setPhase(s.phase);
+      setElapsed(s.elapsedMs);
+      statusAt = performance.now();
+    } catch (e) {
+      setPhase("idle");
+      const msg = errorText(e);
+      if (!/wasn't allowed/.test(msg)) say(msg, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function stop() {
+    if (busy()) return;
+    setBusy(true);
+    setPhase("stopping");
+    try {
+      const saved = await api.stop();
+      setLast(saved);
+      setPhase("idle");
+      say("Saved to Movies/Rekko");
+      void reloadList();
+    } catch (e) {
+      say(errorText(e), true);
+      await poll();
+    } finally {
+      setBusy(false);
+      setPhase((await api.status().catch(() => null))?.phase ?? "idle");
+    }
+  }
+
+  async function togglePause() {
+    try {
+      const s = paused() ? await api.resume() : await api.pause();
+      applyStatus(s);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  const onMainButton = () => (recording() ? void stop() : void record());
+
+  // ---------- recordings ----------
+
+  const selecting = () => selected().length > 0;
+
+  async function share(ids: number[]) {
+    try {
+      await api.share(ids);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  async function play(id: number) {
+    try {
+      await api.open(id);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+  }
+
+  async function removeSelected() {
+    const ids = selected();
+    setConfirmDelete(false);
+    try {
+      const r = await api.remove(ids);
+      setSelected([]);
+      setRecordings((list) => (list ?? []).filter((x) => !ids.includes(x.id)));
+      if (last() && ids.includes(last()!.id)) setLast(null);
+      say(r.deleted === 1 ? "1 recording deleted" : `${r.deleted} recordings deleted`);
+    } catch (e) {
+      say(errorText(e), true);
+    }
+    void reloadList();
+  }
+
+  // Leaving the list ends the selection.
+  createEffect(() => {
+    if (tab() !== "library") setSelected([]);
+  });
+
+  let pressTimer: number | undefined;
+  const longPress = (id: number) => ({
+    onPointerDown: () => {
+      clearTimeout(pressTimer);
+      pressTimer = window.setTimeout(() => {
+        pressTimer = undefined;
+        setSelected((s) => (s.includes(id) ? s : [...s, id]));
+        navigator.vibrate?.(12);
+      }, 450);
+    },
+    onPointerUp: () => clearTimeout(pressTimer),
+    onPointerLeave: () => clearTimeout(pressTimer),
+    onPointerCancel: () => clearTimeout(pressTimer),
+  });
+  const tapItem = (id: number) => {
+    if (selecting()) setSelected((s) => toggle(s, id));
+    else void play(id);
+  };
+
+  // ---------- view ----------
+
+  const caption = () => {
+    switch (phase()) {
+      case "preparing":
+        return "Allow Rekko to record your screen";
+      case "ready":
+        return "Starting…";
+      case "recording":
+        return "Recording";
+      case "paused":
+        return "Paused";
+      case "stopping":
+        return "Saving…";
+      default:
+        return "Tap to record";
+    }
+  };
+
+  return (
+    <div class="app">
+      <main class="page">
+        <Show when={tab() === "record"}>
+          <section class="record" classList={{ rec: recording(), paused: paused(), starting: phase() === "preparing" || phase() === "stopping" }}>
+            <header class="brand">
+              <span class="dot" />
+              Rekko
+            </header>
+
+            <div class="deck">
+              <div class="time">{formatDuration(shownMs())}</div>
+              <div class="caption">{caption()}</div>
+              <div class="deck-row">
+                <span class="side-btn hidden" />
+                <button type="button" class="rec-btn" aria-label={recording() ? "Stop and save" : "Start recording"} disabled={busy() && !recording()} onClick={onMainButton}>
+                  <span class="core" />
+                </button>
+                <button type="button" class="side-btn" classList={{ hidden: !recording(), on: paused() }} aria-label={paused() ? "Resume" : "Pause"} onClick={togglePause}>
+                  <Show when={paused()} fallback={<IconPause />}>
+                    <IconPlay />
+                  </Show>
+                </button>
+              </div>
+              <button type="button" class="summary" onClick={() => setTab("settings")} disabled={recording()}>
+                {summary(settings(), device()?.hevc)}
+              </button>
+            </div>
+
+            <div class="group">
+              <For each={AUDIO.filter((a) => a.id !== "none")}>
+                {(a) => (
+                  <button type="button" class="row choice" classList={{ on: settings().audio === a.id }} disabled={recording()} onClick={() => save({ audio: settings().audio === a.id ? "none" : a.id })}>
+                    <span class="ic">{a.id === "mic" ? <IconMic /> : a.id === "device" ? <IconSpeaker /> : <IconScreen />}</span>
+                    <span class="text">
+                      {a.label}
+                      <small>{a.note}</small>
+                    </span>
+                    <span class="tick">
+                      <Show when={settings().audio === a.id}>
+                        <IconCheck />
+                      </Show>
+                    </span>
+                  </button>
+                )}
+              </For>
+            </div>
+
+            <Show when={last()}>
+              {(l) => (
+                <div class="take">
+                  <button type="button" class="take-main" onClick={() => play(l().id)}>
+                    <Thumb id={l().id} />
+                    <span class="take-info">
+                      <span class="take-name">{shortName(l().name)}</span>
+                      <small>
+                        {formatDuration(l().durationMs)} · {formatSize(l().size)}
+                      </small>
+                    </span>
+                  </button>
+                  <button type="button" class="icon-btn" aria-label="Share" onClick={() => share([l().id])}>
+                    <IconShare />
+                  </button>
+                </div>
+              )}
+            </Show>
+          </section>
+        </Show>
+
+        <Show when={tab() === "library"}>
+          <section class="library">
+            <header class="page-head">
+              <Show when={selecting()} fallback={<h1>Recordings</h1>}>
+                <button type="button" class="icon-btn" aria-label="Cancel selection" onClick={() => setSelected([])}>
+                  <IconClose />
+                </button>
+                <h1>{selected().length} selected</h1>
+                <button type="button" class="icon-btn" aria-label="Share" onClick={() => share(selected())}>
+                  <IconShare />
+                </button>
+                <button type="button" class="icon-btn danger" aria-label="Delete" onClick={() => setConfirmDelete(true)}>
+                  <IconTrash />
+                </button>
+              </Show>
+            </header>
+            <Show when={(recordings() ?? []).length > 0} fallback={<p class="empty">{recordings.loading ? "" : "Your recordings will show here. They're saved in Movies/Rekko, so your gallery has them too."}</p>}>
+              <ul class="items">
+                <For each={recordings()}>
+                  {(r) => (
+                    <li classList={{ sel: selected().includes(r.id) }}>
+                      <button type="button" class="item" {...longPress(r.id)} onClick={() => tapItem(r.id)}>
+                        <Thumb id={r.id} />
+                        <span class="item-info">
+                          <span class="take-name">{formatWhen(r.dateMs)}</span>
+                          <small>
+                            {formatDuration(r.durationMs)} · {formatSize(r.size)}
+                            <Show when={r.width && r.height}>{` · ${r.width}×${r.height}`}</Show>
+                          </small>
+                        </span>
+                        <Show when={selecting()}>
+                          <span class="check" classList={{ on: selected().includes(r.id) }}>
+                            <Show when={selected().includes(r.id)}>
+                              <IconCheck />
+                            </Show>
+                          </span>
+                        </Show>
+                      </button>
+                      <Show when={!selecting()}>
+                        <button type="button" class="icon-btn" aria-label="Share" onClick={() => share([r.id])}>
+                          <IconShare />
+                        </button>
+                      </Show>
+                    </li>
+                  )}
+                </For>
+              </ul>
+              <p class="hint">Touch and hold to select several.</p>
+            </Show>
+          </section>
+        </Show>
+
+        <Show when={tab() === "settings"}>
+          <section class="settings">
+            <header class="page-head">
+              <h1>Settings</h1>
+              <button type="button" class="icon-btn" aria-label="Reset all settings" disabled={recording()} onClick={() => setConfirmReset(true)}>
+                <IconReset />
+              </button>
+            </header>
+
+            <h2>Video</h2>
+            <div class="group">
+              <div class="row col">
+                <span class="label">Size</span>
+                <Segments label="Size" value={settings().resolution} options={RESOLUTIONS} onChange={(v) => save({ resolution: v })} />
+                <small>{settings().resolution === "native" ? (device() ? `Your screen's own size: ${device()!.width} × ${device()!.height}.` : "Your screen's own size.") : "Smaller files; text stays readable at 720p."}</small>
+              </div>
+              <div class="row col">
+                <span class="label">Frame rate</span>
+                <Segments label="Frame rate" value={settings().fps} options={FPS.map((f) => ({ id: f, label: `${f} fps` }))} onChange={(v) => save({ fps: v })} />
+              </div>
+              <div class="row col">
+                <span class="label">Format</span>
+                <Segments label="Format" value={settings().codec} options={CODECS.map((c) => ({ ...c, disabled: c.id === "hevc" && device()?.hevc === false }))} onChange={(v) => save({ codec: v })} />
+                <small>{device()?.hevc === false ? "This phone has no HEVC encoder, so videos are H.264." : CODECS.find((c) => c.id === settings().codec)?.note}</small>
+              </div>
+            </div>
+
+            <h2>Sound</h2>
+            <div class="group">
+              <For each={AUDIO}>
+                {(a) => (
+                  <button type="button" class="row choice" classList={{ on: settings().audio === a.id }} onClick={() => save({ audio: a.id })}>
+                    <span class="text">
+                      {a.label}
+                      <small>{a.note}</small>
+                    </span>
+                    <span class="tick">
+                      <Show when={settings().audio === a.id}>
+                        <IconCheck />
+                      </Show>
+                    </span>
+                  </button>
+                )}
+              </For>
+              <div class="row" classList={{ off: settings().audio !== "mic" && settings().audio !== "both" }}>
+                <span class="text">
+                  Clean up the microphone
+                  <small>Noise reduction and automatic level, where the phone has them.</small>
+                </span>
+                <Switch label="Clean up the microphone" on={settings().micEnhance} onChange={(v) => save({ micEnhance: v })} />
+              </div>
+            </div>
+
+            <h2>Recording</h2>
+            <div class="group">
+              <div class="row col">
+                <span class="label">Countdown</span>
+                <Segments label="Countdown" value={settings().countdown} options={COUNTDOWNS.map((c) => ({ id: c, label: c === 0 ? "Off" : `${c} s` }))} onChange={(v) => save({ countdown: v })} />
+              </div>
+              <div class="row">
+                <span class="text">
+                  Go to the home screen
+                  <small>When recording starts, so Rekko isn't in the video.</small>
+                </span>
+                <Switch label="Go to the home screen" on={settings().hideOnStart} onChange={(v) => save({ hideOnStart: v })} />
+              </div>
+            </div>
+
+            <p class="about">
+              Stop from the notification, or add the Rekko tile to quick settings.
+              <br />
+              Rekko for Android · AGPL-3.0 · github.com/toscani-tenekeu/rekko-android
+              <Show when={device()}>
+                <br />
+                {device()!.model} · Android API {device()!.sdk}
+              </Show>
+            </p>
+          </section>
+        </Show>
+      </main>
+
+      <nav class="tabbar" aria-label="Rekko">
+        <button type="button" classList={{ on: tab() === "record" }} onClick={() => setTab("record")}>
+          <span class="tab-ic" classList={{ live: recording() }}>
+            <IconRec />
+          </span>
+          Record
+        </button>
+        <button type="button" classList={{ on: tab() === "library" }} onClick={() => setTab("library")}>
+          <IconList />
+          Recordings
+        </button>
+        <button type="button" classList={{ on: tab() === "settings" }} onClick={() => setTab("settings")}>
+          <IconGear />
+          Settings
+        </button>
+      </nav>
+
+      <Show when={countdown() > 0}>
+        <div class="countdown" onClick={() => cancelCountdown?.()}>
+          <div class="count">{countdown()}</div>
+          <div class="caption">Tap to cancel</div>
+        </div>
+      </Show>
+
+      <Show when={confirmDelete()}>
+        <div class="sheet-wrap" onClick={() => setConfirmDelete(false)}>
+          <div class="sheet" onClick={(e) => e.stopPropagation()}>
+            <p>{selected().length === 1 ? "Delete this recording?" : `Delete ${selected().length} recordings?`} They're removed from your phone and gallery.</p>
+            <div class="sheet-btns">
+              <button type="button" class="btn" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </button>
+              <button type="button" class="btn danger" onClick={removeSelected}>
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={confirmReset()}>
+        <div class="sheet-wrap" onClick={() => setConfirmReset(false)}>
+          <div class="sheet" onClick={(e) => e.stopPropagation()}>
+            <p>Put every setting back to its default? Your recordings are kept.</p>
+            <div class="sheet-btns">
+              <button type="button" class="btn" onClick={() => setConfirmReset(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="btn primary"
+                onClick={async () => {
+                  setConfirmReset(false);
+                  try {
+                    setSettings(normalizeSettings(await api.resetSettings()));
+                    say("Settings reset");
+                  } catch (e) {
+                    say(errorText(e), true);
+                  }
+                }}
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={toast()}>
+        {(t) => (
+          <div class="toast" classList={{ bad: t().bad }} role="status">
+            {t().text}
+          </div>
+        )}
+      </Show>
+    </div>
+  );
+}
