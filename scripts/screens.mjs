@@ -54,6 +54,11 @@ for (const width of [360, 412]) {
     await page.getByRole("button", { name: tab, exact: true }).click();
     await page.waitForTimeout(600);
     await page.screenshot({ path: `screens/${label}-${width}.png` });
+    // A small copy in the log too, for when the artifact store can't be reached.
+    if (process.env.SCREENS_LOG) {
+      const jpg = await page.screenshot({ type: "jpeg", quality: 60 });
+      console.log(`SCREEN ${label}-${width} ${jpg.toString("base64")}`);
+    }
     await page.close();
   }
 }

@@ -82,6 +82,8 @@ jobs:
 
       # Screenshots of the UI at phone widths, with a stand-in for the Android side.
       - name: UI screenshots
+        env:
+          SCREENS_LOG: ${{ github.ref != 'refs/heads/master' && '1' || '' }}
         run: |
           npm run build
           npm install --no-save playwright-core@1
