@@ -1,4 +1,4 @@
-// Rekko for Android: recordings in the shared media library (Movies/Rekko),
+// Rekko for Android: recordings in the shared media library (Movies/Rekko, and Music/Rekko for sound only),
 // so they show in the gallery and stay after Rekko is uninstalled.
 package com.rekko.android
 

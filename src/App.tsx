@@ -14,6 +14,7 @@ import {
   normalizeSettings,
   androidName,
   shortName,
+  savedTo,
   summary,
   toggle,
 } from "./model";
@@ -215,7 +216,7 @@ export default function App() {
     statusAt = performance.now();
     if (s.lastSaved && s.lastSaved.id !== last()?.id) {
       setLast(s.lastSaved);
-      if (was === "recording" || was === "paused" || was === "stopping") say("Saved to Movies/Rekko");
+      if (was === "recording" || was === "paused" || was === "stopping") say(savedTo(s.lastSaved.name));
       void reloadList();
     }
     if (s.error) say(s.error, true);
@@ -376,7 +377,7 @@ export default function App() {
       const saved = await api.stop();
       setLast(saved);
       setPhase("idle");
-      say("Saved to Movies/Rekko");
+      say(savedTo(saved?.name));
       void reloadList();
     } catch (e) {
       say(errorText(e), true);
@@ -583,7 +584,7 @@ export default function App() {
                 </button>
               </Show>
             </header>
-            <Show when={(recordings() ?? []).length > 0} fallback={<p class="empty">{recordings.loading ? "" : "Your recordings will show here. They're saved in Movies/Rekko, so your gallery has them too."}</p>}>
+            <Show when={(recordings() ?? []).length > 0} fallback={<p class="empty">{recordings.loading ? "" : "Your recordings will show here. Videos go to Movies/Rekko and sound-only recordings to Music/Rekko, like Videos and Music on the PC."}</p>}>
               <ul class="items">
                 <For each={recordings()}>
                   {(r) => (

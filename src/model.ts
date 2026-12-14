@@ -126,3 +126,8 @@ export function androidName(sdk: number): string {
   const names: Record<number, string> = { 29: "10", 30: "11", 31: "12", 32: "12L", 33: "13", 34: "14", 35: "15", 36: "16" };
   return names[sdk] ? `Android ${names[sdk]}` : `Android (API ${sdk})`;
 }
+
+/** Where a finished recording went: sound only lands in Music, like on the PC. */
+export function savedTo(name: string | undefined): string {
+  return name?.toLowerCase().endsWith(".m4a") ? "Saved to Music/Rekko" : "Saved to Movies/Rekko";
+}

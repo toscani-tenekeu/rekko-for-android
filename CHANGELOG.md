@@ -4,6 +4,12 @@ All notable changes to Rekko for Android are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-14
+
+### Fixed
+
+- After a sound-only recording, Rekko said "Saved to Movies/Rekko" although the file is in Music/Rekko. The message now names the right folder, as on the PC (Videos for video, Music for sound only).
+
 ## [0.4.0] - 2026-12-14
 
 ### Added

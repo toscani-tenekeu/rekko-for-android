@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   androidName,
+  savedTo,
   DEFAULT_SETTINGS,
   formatDuration,
   formatSize,
@@ -87,4 +88,9 @@ test("androidName names the version", () => {
   assert.equal(androidName(35), "Android 15");
   assert.equal(androidName(32), "Android 12L");
   assert.equal(androidName(40), "Android (API 40)");
+});
+
+test("savedTo names the folder by file type", () => {
+  assert.equal(savedTo("Rekko 2026.m4a"), "Saved to Music/Rekko");
+  assert.equal(savedTo("Rekko 2026.mp4"), "Saved to Movies/Rekko");
 });
