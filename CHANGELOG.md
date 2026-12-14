@@ -4,6 +4,13 @@ All notable changes to Rekko for Android are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- Sound only (video off), as in Rekko for the desktop: a Screen / Sound only switch on the Record tab, and "Record the screen" in Settings. It records phone sound, the microphone or both into an .m4a file in Music/Rekko. With the microphone alone, Android doesn't ask for the screen capture.
+- Sound-only recordings appear in the Recordings tab, where they can be played, shared and deleted.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

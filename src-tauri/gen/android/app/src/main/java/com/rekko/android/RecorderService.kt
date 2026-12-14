@@ -89,16 +89,22 @@ class RecorderService : Service() {
     val plan = RecorderState.plan
     val data = RecorderState.consentData
     val ready = RecorderState.prepared
-    if (plan == null || data == null) {
+    val capture = plan != null && RecorderState.needsCapture(plan)
+    if (plan == null || (capture && data == null)) {
       ready?.complete("The screen capture consent was lost. Try again.")
       shutdown()
       return
     }
     try {
-      var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+      var types = if (capture) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
       if (plan.mic || plan.deviceAudio) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
       RecorderState.setPhase(Phase.READY)
       ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), types)
+      if (!capture || data == null) {
+        // Microphone only: no screen capture to hold.
+        ready?.complete(null)
+        return
+      }
       val mpm = getSystemService(MediaProjectionManager::class.java)
       val p = mpm.getMediaProjection(RecorderState.consentCode, data)
         ?: throw IllegalStateException("Android refused the screen capture.")
@@ -121,10 +127,11 @@ class RecorderService : Service() {
   /** Starts writing the video. Returns null, or why it couldn't start. */
   fun begin(): String? {
     val plan = RecorderState.plan ?: return "Nothing to record."
-    val p = projection ?: return "The screen capture isn't ready. Try again."
+    val p = projection
+    if (p == null && RecorderState.needsCapture(plan)) return "The screen capture isn't ready. Try again."
     var out: Recordings.Output? = null
     return try {
-      out = Recordings.create(this, plan.fileName)
+      out = Recordings.create(this, plan.fileName, audioOnly = !plan.video)
       val enc = ScreenEncoder(this, p, plan, out.pfd.fileDescriptor, display) { err ->
         Log.e(TAG, "encoder", err)
         main.post {

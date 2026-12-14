@@ -698,3 +698,13 @@ h2 {
 .toast.bad {
   border-left: 3px solid var(--red);
 }
+
+/* Sound-only recordings: a wave instead of a picture. */
+.thumb.sound {
+  display: grid;
+  place-items: center;
+  color: var(--red);
+}
+.thumb.sound .thumb-play {
+  display: none;
+}

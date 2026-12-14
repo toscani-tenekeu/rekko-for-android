@@ -48,7 +48,7 @@ fun nowUs(): Long = System.nanoTime() / 1000
 
 class ScreenEncoder(
   private val context: Context,
-  private val projection: MediaProjection,
+  private val projection: MediaProjection?,
   private val plan: Plan,
   fd: FileDescriptor,
   /** The capture's display from an earlier take: Android 14+ allows one per consent. */
@@ -64,6 +64,7 @@ class ScreenEncoder(
   private var videoTrack = -1
   private var audioTrack = -1
   private var muxing = false
+  private val wantVideo = plan.video
   private var wantAudio = false
   private val pending = ArrayList<Sample>()
   private var base = -1L
@@ -84,16 +85,19 @@ class ScreenEncoder(
   val virtualDisplay: VirtualDisplay? get() = display
 
   fun start() {
-    val choice = configureVideo()
-    surface = video.createInputSurface()
-    video.start()
-    display = existingDisplay?.apply {
-      resize(choice.width, choice.height, plan.densityDpi)
-      setSurface(surface)
-    } ?: projection.createVirtualDisplay(
-      "Rekko", choice.width, choice.height, plan.densityDpi,
-      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
-    )
+    val choice = if (wantVideo) configureVideo() else null
+    if (choice != null) {
+      val p = projection ?: throw IllegalStateException("the screen capture isn't ready")
+      surface = video.createInputSurface()
+      video.start()
+      display = existingDisplay?.apply {
+        resize(choice.width, choice.height, plan.densityDpi)
+        setSurface(surface)
+      } ?: p.createVirtualDisplay(
+        "Rekko", choice.width, choice.height, plan.densityDpi,
+        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
+      )
+    }
     if (plan.mic || plan.deviceAudio) {
       try {
         val a = AudioCapture(
@@ -105,14 +109,20 @@ class ScreenEncoder(
         a.start()
         audio = a
       } catch (e: Exception) {
+        // Sound only: nothing to record without it.
+        if (!wantVideo) throw e
         // Still record the screen; the app says the sound couldn't be captured.
         Log.w(TAG, "audio", e)
         RecorderState.lastError = "Sound couldn't be recorded on this phone: ${e.message}"
       }
     }
     synchronized(lock) { wantAudio = audio != null }
-    videoThread = thread(name = "rekko-video") { drainVideo() }
-    Log.i(TAG, "recording ${choice.width}x${choice.height} ${choice.fps} fps ${choice.bitrate} bps with ${choice.codec}, audio ${audio != null}")
+    if (choice != null) {
+      videoThread = thread(name = "rekko-video") { drainVideo() }
+      Log.i(TAG, "recording ${choice.width}x${choice.height} ${choice.fps} fps ${choice.bitrate} bps with ${choice.codec}, audio ${audio != null}")
+    } else {
+      Log.i(TAG, "recording sound only")
+    }
   }
 
   /** Picks an encoder that takes this size (shrinking a little if needed) and configures it. */
@@ -201,7 +211,7 @@ class ScreenEncoder(
     synchronized(lock) {
       if (muxing) return
       if (isVideo) videoTrack = muxer.addTrack(format) else audioTrack = muxer.addTrack(format)
-      if (videoTrack >= 0 && (!wantAudio || audioTrack >= 0)) {
+      if ((!wantVideo || videoTrack >= 0) && (!wantAudio || audioTrack >= 0)) {
         muxer.start()
         muxing = true
         flush()
@@ -228,6 +238,8 @@ class ScreenEncoder(
         }
         needKey = false
         if (base < 0) base = us
+      } else if (!wantVideo && base < 0) {
+        base = us
       }
       pending.add(Sample(isVideo, bytes, us, info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME))
       flush()
@@ -253,6 +265,7 @@ class ScreenEncoder(
   }
 
   private fun askKeyFrame() {
+    if (!wantVideo) return
     val now = System.currentTimeMillis()
     if (now - keyAskedAt < 500) return
     keyAskedAt = now
@@ -275,12 +288,14 @@ class ScreenEncoder(
   fun stop(): Long {
     stopping = true
     // A take stopped while paused ends where the pause began.
-    try {
-      video.signalEndOfInputStream()
-    } catch (e: Exception) {
-      Log.w(TAG, "end of stream", e)
+    if (wantVideo) {
+      try {
+        video.signalEndOfInputStream()
+      } catch (e: Exception) {
+        Log.w(TAG, "end of stream", e)
+      }
+      videoThread?.join(5_000)
     }
-    videoThread?.join(5_000)
     audio?.stop()
     var length = 0L
     synchronized(lock) {
@@ -296,6 +311,7 @@ class ScreenEncoder(
       } catch (_: Exception) {
       }
     }
+    if (!wantVideo) return if (lastAudio >= 0) length else 0L
     try {
       video.stop()
     } catch (_: Exception) {

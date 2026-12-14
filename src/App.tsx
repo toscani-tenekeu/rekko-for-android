@@ -99,6 +99,11 @@ const IconScreen = () => (
     <path d="M9 15h2" />
   </Icon>
 );
+const IconWave = () => (
+  <Icon>
+    <path d="M3 9v2M6 6.5v7M9 4v12M12 7v6M15 5.5v9M18 9v2" />
+  </Icon>
+);
 const IconRestart = () => (
   <Icon>
     <path d="M4.5 10a5.5 5.5 0 1 0 1.7-4" />
@@ -133,11 +138,15 @@ function Segments<T extends string | number>(props: { value: T; options: readonl
   );
 }
 
-function Thumb(props: { id: number }) {
-  const [url] = createResource(() => props.id, (id) => api.thumbnail(id).catch(() => ""));
+function Thumb(props: { id: number; name?: string }) {
+  const sound = () => props.name?.toLowerCase().endsWith(".m4a") ?? false;
+  const [url] = createResource(() => (sound() ? null : props.id), (id) => api.thumbnail(id).catch(() => ""));
   return (
-    <div class="thumb">
-      <Show when={url()}>
+    <div class="thumb" classList={{ sound: sound() }}>
+      <Show when={sound()}>
+        <IconWave />
+      </Show>
+      <Show when={!sound() && url()}>
         <img src={url()} alt="" draggable={false} />
       </Show>
       <span class="thumb-play">
@@ -415,7 +424,7 @@ export default function App() {
       case "ready":
         return "Starting…";
       case "recording":
-        return "Recording";
+        return settings().video ? "Recording" : "Recording sound";
       case "paused":
         return "Paused";
       case "stopping":
@@ -434,6 +443,16 @@ export default function App() {
               <span class="dot" />
               Rekko
             </header>
+
+            <Segments
+              label="What to record"
+              value={settings().video ? "screen" : "sound"}
+              options={[
+                { id: "screen", label: "Screen", disabled: recording() || busy() },
+                { id: "sound", label: "Sound only", disabled: recording() || busy() },
+              ]}
+              onChange={(v) => save({ video: v === "screen" })}
+            />
 
             <div class="deck">
               <div class="time">{formatDuration(shownMs())}</div>
@@ -479,7 +498,7 @@ export default function App() {
               {(l) => (
                 <div class="take">
                   <button type="button" class="take-main" onClick={() => play(l().id)}>
-                    <Thumb id={l().id} />
+                    <Thumb id={l().id} name={l().name} />
                     <span class="take-info">
                       <span class="take-name">{shortName(l().name)}</span>
                       <small>
@@ -518,7 +537,7 @@ export default function App() {
                   {(r) => (
                     <li classList={{ sel: selected().includes(r.id) }}>
                       <button type="button" class="item" {...longPress(r.id)} onClick={() => tapItem(r.id)}>
-                        <Thumb id={r.id} />
+                        <Thumb id={r.id} name={r.name} />
                         <span class="item-info">
                           <span class="take-name">{formatWhen(r.dateMs)}</span>
                           <small>
@@ -559,16 +578,23 @@ export default function App() {
 
             <h2>Video</h2>
             <div class="group">
-              <div class="row col">
+              <div class="row">
+                <span class="text">
+                  Record the screen
+                  <small>{settings().video ? "Video with sound, saved in Movies/Rekko." : "Off: sound only, saved as .m4a in Music/Rekko."}</small>
+                </span>
+                <Switch label="Record the screen" on={settings().video} disabled={recording()} onChange={(v) => save({ video: v })} />
+              </div>
+              <div class="row col" classList={{ off: !settings().video }}>
                 <span class="label">Size</span>
                 <Segments label="Size" value={settings().resolution} options={RESOLUTIONS} onChange={(v) => save({ resolution: v })} />
                 <small>{settings().resolution === "native" ? (device() ? `Your screen's own size: ${device()!.width} × ${device()!.height}.` : "Your screen's own size.") : "Smaller files; text stays readable at 720p."}</small>
               </div>
-              <div class="row col">
+              <div class="row col" classList={{ off: !settings().video }}>
                 <span class="label">Frame rate</span>
                 <Segments label="Frame rate" value={settings().fps} options={FPS.map((f) => ({ id: f, label: `${f} fps` }))} onChange={(v) => save({ fps: v })} />
               </div>
-              <div class="row col">
+              <div class="row col" classList={{ off: !settings().video }}>
                 <span class="label">Format</span>
                 <Segments label="Format" value={settings().codec} options={CODECS.map((c) => ({ ...c, disabled: c.id === "hevc" && device()?.hevc === false }))} onChange={(v) => save({ codec: v })} />
                 <small>{device()?.hevc === false ? "This phone has no HEVC encoder, so videos are H.264." : CODECS.find((c) => c.id === settings().codec)?.note}</small>
@@ -579,7 +605,7 @@ export default function App() {
             <div class="group">
               <For each={AUDIO}>
                 {(a) => (
-                  <button type="button" class="row choice" classList={{ on: settings().audio === a.id }} onClick={() => save({ audio: a.id })}>
+                  <button type="button" class="row choice" classList={{ on: settings().audio === a.id }} disabled={a.id === "none" && !settings().video} onClick={() => save({ audio: a.id })}>
                     <span class="text">
                       {a.label}
                       <small>{a.note}</small>

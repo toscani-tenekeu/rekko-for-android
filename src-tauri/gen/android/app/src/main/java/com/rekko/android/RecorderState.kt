@@ -15,6 +15,8 @@ import java.util.concurrent.CompletableFuture
 @InvokeArg
 class Plan {
   var fileName: String = "Rekko.mp4"
+  /** false: sound only, no screen capture. */
+  var video: Boolean = true
   var width: Int = 0
   var height: Int = 0
   var densityDpi: Int = 1
@@ -96,6 +98,9 @@ object RecorderState {
     val end = if (pausedAt != 0L) pausedAt else SystemClock.elapsedRealtime()
     return (end - startedAt - pausedTotal).coerceAtLeast(0L)
   }
+
+  /** Phone sound and the screen need the screen capture consent; the microphone alone doesn't. */
+  fun needsCapture(plan: Plan) = plan.video || plan.deviceAudio
 
   fun isActive() = phase == Phase.RECORDING || phase == Phase.PAUSED || phase == Phase.STOPPING
 }

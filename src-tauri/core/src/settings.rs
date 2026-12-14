@@ -75,6 +75,8 @@ pub const COUNTDOWN_CHOICES: [u32; 4] = [0, 3, 5, 10];
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    /// Record the screen; false records sound only (an .m4a), as on the desktop.
+    pub video: bool,
     pub resolution: Resolution,
     pub fps: u32,
     pub codec: Codec,
@@ -90,6 +92,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            video: true,
             resolution: Resolution::Native,
             fps: 30,
             codec: Codec::H264,
@@ -110,6 +113,9 @@ impl Settings {
         let Some(obj) = value.as_object() else { return s };
         fn field<T: serde::de::DeserializeOwned>(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<T> {
             obj.get(key).and_then(|v| serde_json::from_value(v.clone()).ok())
+        }
+        if let Some(v) = field(obj, "video") {
+            s.video = v;
         }
         if let Some(v) = field(obj, "resolution") {
             s.resolution = v;
@@ -142,6 +148,10 @@ impl Settings {
         }
         if !COUNTDOWN_CHOICES.contains(&self.countdown) {
             self.countdown = nearest(&COUNTDOWN_CHOICES, self.countdown);
+        }
+        // Sound only needs a sound to record.
+        if !self.video && self.audio == AudioSource::None {
+            self.audio = AudioSource::Device;
         }
         self
     }

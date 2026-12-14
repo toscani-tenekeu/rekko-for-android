@@ -7,6 +7,8 @@ export type Codec = "h264" | "hevc";
 export type AudioSource = "none" | "mic" | "device" | "both";
 
 export type Settings = {
+  /** false: sound only (an .m4a in Music/Rekko). */
+  video: boolean;
   resolution: Resolution;
   fps: number;
   codec: Codec;

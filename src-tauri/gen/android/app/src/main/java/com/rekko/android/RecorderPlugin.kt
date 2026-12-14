@@ -124,6 +124,11 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   @PermissionCallback
   fun afterMicrophone(invoke: Invoke) {
     if (getPermissionState("microphone") != PermissionState.GRANTED) {
+      if (pending?.video == false) {
+        RecorderState.setPhase(Phase.IDLE)
+        invoke.reject("Recording sound needs the microphone permission. Allow it in Android's settings for Rekko.")
+        return
+      }
       // Record the screen anyway, without sound, and say so in the app.
       pending?.let {
         it.mic = false
@@ -152,6 +157,12 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun askConsent(invoke: Invoke) {
+    val plan = pending
+    if (plan != null && !RecorderState.needsCapture(plan)) {
+      // Microphone only: no screen capture to allow.
+      startService(invoke, 0, null)
+      return
+    }
     val mpm = activity.getSystemService(MediaProjectionManager::class.java)
     startActivityForResult(invoke, mpm.createScreenCaptureIntent(), "afterConsent")
   }
@@ -164,9 +175,13 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.reject("Screen recording wasn't allowed.", "denied")
       return
     }
+    startService(invoke, result.resultCode, data)
+  }
+
+  private fun startService(invoke: Invoke, code: Int, data: Intent?) {
     val ready = CompletableFuture<String?>()
     RecorderState.plan = pending
-    RecorderState.consentCode = result.resultCode
+    RecorderState.consentCode = code
     RecorderState.consentData = data
     RecorderState.prepared = ready
     try {

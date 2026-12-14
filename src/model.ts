@@ -4,6 +4,7 @@
 import type { AudioSource, Codec, Resolution, Settings } from "./api";
 
 export const DEFAULT_SETTINGS: Settings = {
+  video: true,
   resolution: "native",
   fps: 30,
   codec: "h264",
@@ -51,6 +52,7 @@ export function usableCodec(c: Codec, hevcOk: boolean | undefined): Codec {
 /** One line under the record button: "Screen · 30 fps · H.264 · Phone sound". */
 export function summary(s: Settings, hevcOk?: boolean): string {
   const codec = CODECS.find((c) => c.id === usableCodec(s.codec, hevcOk))!.label;
+  if (!s.video) return ["Sound only", audioLabel(s.audio)].join(" · ");
   return [resolutionLabel(s.resolution), `${s.fps} fps`, codec, audioLabel(s.audio)].join(" · ");
 }
 
@@ -99,7 +101,8 @@ export function shortName(name: string): string {
 export function normalizeSettings(raw: Partial<Settings> | null | undefined): Settings {
   const r = raw ?? {};
   const pick = <T,>(v: unknown, ok: readonly T[], d: T): T => (ok.includes(v as T) ? (v as T) : d);
-  return {
+  const s: Settings = {
+    video: typeof r.video === "boolean" ? r.video : DEFAULT_SETTINGS.video,
     resolution: pick(r.resolution, RESOLUTIONS.map((x) => x.id), DEFAULT_SETTINGS.resolution),
     fps: pick(r.fps, FPS, DEFAULT_SETTINGS.fps as (typeof FPS)[number]),
     codec: pick(r.codec, CODECS.map((x) => x.id), DEFAULT_SETTINGS.codec),
@@ -108,6 +111,9 @@ export function normalizeSettings(raw: Partial<Settings> | null | undefined): Se
     countdown: pick(r.countdown, COUNTDOWNS, DEFAULT_SETTINGS.countdown as (typeof COUNTDOWNS)[number]),
     hideOnStart: typeof r.hideOnStart === "boolean" ? r.hideOnStart : DEFAULT_SETTINGS.hideOnStart,
   };
+  // Sound only needs a sound to record.
+  if (!s.video && s.audio === "none") s.audio = "device";
+  return s;
 }
 
 /** Toggles one id in a selection. */

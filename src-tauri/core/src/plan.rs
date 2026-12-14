@@ -17,6 +17,8 @@ pub struct Screen {
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub file_name: String,
+    /// false: sound only, no screen capture.
+    pub video: bool,
     pub width: u32,
     pub height: u32,
     pub density_dpi: u32,
@@ -70,7 +72,8 @@ pub fn plan(settings: &Settings, screen: Screen, hevc_ok: bool, stamp: &str) -> 
     let codec = if settings.codec == Codec::Hevc && !hevc_ok { Codec::H264 } else { settings.codec };
     let (width, height) = output_size(screen, settings.resolution.short_side());
     Plan {
-        file_name: file_name(stamp),
+        file_name: if settings.video { file_name(stamp) } else { format!("Rekko {stamp}.m4a") },
+        video: settings.video,
         width,
         height,
         density_dpi: screen.density_dpi.max(1),

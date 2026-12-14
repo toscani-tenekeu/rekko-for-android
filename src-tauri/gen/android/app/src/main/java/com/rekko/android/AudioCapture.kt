@@ -20,7 +20,7 @@ import kotlin.concurrent.thread
 
 @SuppressLint("MissingPermission") // RecorderPlugin asks for RECORD_AUDIO before any sound is planned
 class AudioCapture(
-  private val projection: MediaProjection,
+  private val projection: MediaProjection?,
   private val plan: Plan,
   private val onFormat: (MediaFormat) -> Unit,
   private val onSample: (ByteBuffer, MediaCodec.BufferInfo) -> Unit,
@@ -59,7 +59,8 @@ class AudioCapture(
   }
 
   private fun deviceRecord(): AudioRecord {
-    val config = AudioPlaybackCaptureConfiguration.Builder(projection)
+    val p = projection ?: throw IllegalStateException("phone sound needs the screen capture consent")
+    val config = AudioPlaybackCaptureConfiguration.Builder(p)
       .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
       .addMatchingUsage(AudioAttributes.USAGE_GAME)
       .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
