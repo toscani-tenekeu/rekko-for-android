@@ -67,6 +67,7 @@ test("broken settings fall back one by one", () => {
 test("defaults match the Rust defaults", () => {
   // Same as rekko-core's Settings::default (src-tauri/core/src/settings.rs).
   assert.deepEqual(DEFAULT_SETTINGS, {
+    video: true,
     resolution: "native",
     fps: 30,
     codec: "h264",
