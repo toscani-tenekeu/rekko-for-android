@@ -6,5 +6,5 @@
 pub mod plan;
 pub mod settings;
 
-pub use plan::{file_name, plan, Plan, Screen};
-pub use settings::{AudioSource, Codec, Resolution, Settings};
+pub use plan::{file_name, plan, Caps, Plan, Screen};
+pub use settings::{AudioFormat, AudioSource, Codec, Resolution, Settings};

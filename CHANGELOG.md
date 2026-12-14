@@ -4,6 +4,21 @@ All notable changes to Rekko for Android are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-14
+
+### Added
+
+- Video format in Settings: MP4 · H.264 (default, plays everywhere), MP4 · HEVC, or WebM · VP8. A format the phone can't encode is greyed out.
+- Audio format in Settings for sound-only recordings: M4A · AAC (default) or Ogg · Opus.
+
+### Changed
+
+- Audio mode starts with the microphone selected, and the microphone is listed first in the sound choices, above phone sound.
+
+### Removed
+
+- Screenshots (full screen and area).
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

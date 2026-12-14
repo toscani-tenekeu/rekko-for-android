@@ -45,48 +45,31 @@ object Recordings {
     }, id
   )
 
-  private fun mime(id: Long) = when (id) {
+  /** Each file's type, from its name: MP4, WebM, M4A or Ogg. */
+  @Volatile private var mimes: Map<Long, String> = emptyMap()
+
+  fun mimeFor(name: String): String {
+    val n = name.lowercase()
+    return when {
+      n.endsWith(".webm") -> "video/webm"
+      n.endsWith(".ogg") -> "audio/ogg"
+      n.endsWith(".m4a") -> "audio/mp4"
+      n.endsWith(".png") -> "image/png"
+      else -> "video/mp4"
+    }
+  }
+
+  private fun mime(id: Long) = mimes[id] ?: when (id) {
     in audioIds -> "audio/mp4"
     in imageIds -> "image/png"
     else -> "video/mp4"
-  }
-
-  /** Saves a screenshot as a PNG in Pictures/Rekko. */
-  fun saveImage(ctx: Context, name: String, bmp: Bitmap): Saved {
-    val values = ContentValues().apply {
-      put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-      put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-      put(MediaStore.MediaColumns.RELATIVE_PATH, PICTURES_FOLDER)
-      put(MediaStore.MediaColumns.IS_PENDING, 1)
-    }
-    val uri = ctx.contentResolver.insert(imageCollection(), values)
-      ?: throw IllegalStateException("the media library refused a new picture")
-    try {
-      ctx.contentResolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        ?: throw IllegalStateException("can't open the new picture")
-      ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-    } catch (e: Exception) {
-      ctx.contentResolver.delete(uri, null, null)
-      throw e
-    }
-    var size = 0L
-    var saved = name
-    ctx.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-      if (c.moveToFirst()) {
-        size = c.getLong(0)
-        saved = c.getString(1) ?: name
-      }
-    }
-    val id = ContentUris.parseId(uri)
-    imageIds = imageIds + id
-    return Saved(id, saved, 0, size)
   }
 
   /** A new, hidden (pending) file for a recording: a video, or sound only. */
   fun create(ctx: Context, name: String, audioOnly: Boolean = false): Output {
     val values = ContentValues().apply {
       put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-      put(MediaStore.MediaColumns.MIME_TYPE, if (audioOnly) "audio/mp4" else "video/mp4")
+      put(MediaStore.MediaColumns.MIME_TYPE, mimeFor(name))
       put(MediaStore.MediaColumns.RELATIVE_PATH, if (audioOnly) AUDIO_FOLDER else FOLDER)
       put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
@@ -115,6 +98,7 @@ object Recordings {
     }
     val id = ContentUris.parseId(out.uri)
     if (out.uri.toString().startsWith(audioCollection().toString())) audioIds = audioIds + id
+    mimes = mimes + (id to mimeFor(name))
     return Saved(id, name, durationMs, size)
   }
 
@@ -123,12 +107,13 @@ object Recordings {
     try { ctx.contentResolver.delete(out.uri, null, null) } catch (_: Exception) {}
   }
 
-  /** Rekko's recordings (videos, sound only and screenshots), newest first. */
+  /** Rekko's recordings (videos and sound only), newest first. */
   fun list(ctx: Context): JSArray {
     val rows = ArrayList<JSObject>()
     val audio = HashSet<Long>()
     val images = HashSet<Long>()
-    for (kind in listOf("video", "audio", "image")) {
+    val types = HashMap<Long, String>()
+    for (kind in listOf("video", "audio")) {
       val image = kind == "image"
       val cols = arrayOf(
         MediaStore.MediaColumns._ID,
@@ -153,6 +138,7 @@ object Recordings {
             val id = c.getLong(0)
             if (kind == "audio") audio.add(id)
             if (image) images.add(id)
+            types[id] = mimeFor(c.getString(1) ?: "")
             rows.add(
               JSObject()
                 .put("id", id)
@@ -173,6 +159,7 @@ object Recordings {
     }
     audioIds = audio
     imageIds = images
+    mimes = types
     val out = JSArray()
     for (r in rows.sortedByDescending { it.getLong("dateMs") }) {
       if (!r.getBoolean("image") && r.getLong("durationMs") <= 0) r.put("durationMs", probeDuration(ctx, r.getLong("id")))

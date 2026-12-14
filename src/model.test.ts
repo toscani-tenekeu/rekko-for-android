@@ -15,6 +15,7 @@ import {
   summary,
   toggle,
   usableCodec,
+  usableAudioFormat,
 } from "./model.ts";
 
 test("durations", () => {
@@ -52,11 +53,11 @@ test("HEVC falls back to H.264 without an encoder", () => {
   assert.equal(usableCodec("hevc", false), "h264");
   assert.equal(usableCodec("hevc", true), "hevc");
   assert.equal(usableCodec("hevc", undefined), "hevc");
-  assert.equal(summary({ ...DEFAULT_SETTINGS, codec: "hevc" }, false), "Screen · 30 fps · H.264 · Phone sound");
+  assert.equal(summary({ ...DEFAULT_SETTINGS, codec: "hevc" }, false), "Screen · 30 fps · MP4 · H.264 · Phone sound");
 });
 
 test("summary", () => {
-  assert.equal(summary({ ...DEFAULT_SETTINGS, resolution: "720", fps: 60, audio: "both" }, true), "720p · 60 fps · H.264 · Phone + mic");
+  assert.equal(summary({ ...DEFAULT_SETTINGS, resolution: "720", fps: 60, audio: "both" }, true), "720p · 60 fps · MP4 · H.264 · Phone + mic");
 });
 
 test("broken settings fall back one by one", () => {
@@ -76,6 +77,7 @@ test("defaults match the Rust defaults", () => {
     fps: 30,
     codec: "h264",
     audio: "device",
+    audioFormat: "aac",
     micEnhance: true,
     countdown: 3,
     hideOnStart: true,
@@ -96,6 +98,20 @@ test("androidName names the version", () => {
 test("savedTo names the folder by file type", () => {
   assert.equal(savedTo("Rekko 2026.m4a"), "Saved to Music/Rekko");
   assert.equal(savedTo("Rekko 2026.mp4"), "Saved to Movies/Rekko");
+  assert.equal(savedTo("Rekko 2026.ogg"), "Saved to Music/Rekko");
+  assert.equal(savedTo("Rekko 2026.webm"), "Saved to Movies/Rekko");
+});
+
+test("formats fall back when the phone can't encode them", () => {
+  assert.equal(usableCodec("vp8", true, false), "h264");
+  assert.equal(usableCodec("vp8", true, true), "vp8");
+  assert.equal(usableAudioFormat("opus", false), "aac");
+  assert.equal(usableAudioFormat("opus", true), "opus");
+  assert.equal(shortName("Rekko 2026-12-14 15-48-46.ogg"), "2026-12-14 15-48-46");
+});
+
+test("sound only starts with the microphone", () => {
+  assert.equal(normalizeSettings({ video: false, audio: "none" }).audio, "mic");
 });
 
 test("isNewer compares release tags with the app version", () => {

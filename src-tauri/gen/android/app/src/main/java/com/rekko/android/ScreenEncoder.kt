@@ -1,6 +1,6 @@
-// Rekko for Android: screen to MP4. Android mirrors the screen into the
+// Rekko for Android: screen to MP4 or WebM. Android mirrors the screen into the
 // input surface of a hardware video encoder (MediaCodec); sound from the
-// microphone and/or from apps is encoded to AAC; MediaMuxer writes both.
+// microphone and/or from apps is encoded to AAC or Opus; MediaMuxer writes both.
 package com.rekko.android
 
 import android.content.Context
@@ -60,7 +60,14 @@ class ScreenEncoder(
   private data class VideoChoice(val codec: String, val width: Int, val height: Int, val bitrate: Int, val fps: Int)
 
   private val lock = Object()
-  private val muxer = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+  private val muxer = MediaMuxer(
+    fd,
+    when (plan.container) {
+      "webm" -> MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+      "ogg" -> MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG
+      else -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+    }
+  )
   private var videoTrack = -1
   private var audioTrack = -1
   private var muxing = false

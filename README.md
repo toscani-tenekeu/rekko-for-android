@@ -9,16 +9,15 @@ hardware video encoder.
 
 ## Features
 
-- Records the screen to MP4 with the hardware encoder (H.264, or HEVC where available).
-- Records phone sound, the microphone, or both, mixed into one track.
-- Sound only (video off): saves an .m4a in Music/Rekko.
+- Records the screen to MP4 (H.264 by default, or HEVC) or WebM (VP8), with the phone's encoders.
+- Records the microphone, phone sound, or both, mixed into one track.
+- Sound only (video off, microphone first): saves an .m4a (AAC, default) or .ogg (Opus) in Music/Rekko.
 - Live sound levels while recording.
-- Screenshots: full screen or an area, saved in Pictures/Rekko.
 - Update check against the latest GitHub release.
 - Pause and resume, start over, a countdown, and an option to go to the home screen on start.
 - Stop or pause from the notification, or start and stop from a Quick Settings tile.
 - A library of recordings with thumbnails, playback, sharing and deleting.
-- Choice of size (screen, 1080p, 720p, 480p), frame rate (24, 30, 60) and format.
+- Choice of size (screen, 1080p, 720p, 480p), frame rate (24, 30, 60), video format and audio format.
 
 Recordings are saved in **Movies/Rekko** and show up in the phone's gallery.
 

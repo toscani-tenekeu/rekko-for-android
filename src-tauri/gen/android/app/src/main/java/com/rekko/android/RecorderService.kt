@@ -208,8 +208,11 @@ class RecorderService : Service() {
     }
   }
 
-  private fun newFileName(): String =
-    "Rekko ${SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.ROOT).format(Date())}.mp4"
+  /** A fresh name for the next take, with the same extension as the plan's. */
+  private fun newFileName(): String {
+    val ext = RecorderState.plan?.fileName?.substringAfterLast('.', "mp4") ?: "mp4"
+    return "Rekko ${SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.ROOT).format(Date())}.$ext"
+  }
 
   /** Before recording began (during the countdown): let the capture go. */
   fun cancel() {

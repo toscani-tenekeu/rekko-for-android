@@ -28,13 +28,15 @@ impl Resolution {
     }
 }
 
-/// Video codec. HEVC is about half the size; older players can't open it.
+/// Video format. MP4 H.264 plays everywhere; HEVC is about half the size;
+/// WebM VP8 is open and plays in browsers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Codec {
     #[default]
     H264,
     Hevc,
+    Vp8,
 }
 
 impl Codec {
@@ -42,8 +44,18 @@ impl Codec {
         match self {
             Codec::H264 => "video/avc",
             Codec::Hevc => "video/hevc",
+            Codec::Vp8 => "video/x-vnd.on2.vp8",
         }
     }
+}
+
+/// Sound-only format: M4A (AAC) plays everywhere; Ogg (Opus) is smaller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioFormat {
+    #[default]
+    Aac,
+    Opus,
 }
 
 /// Which sound goes into the recording.
@@ -81,6 +93,8 @@ pub struct Settings {
     pub fps: u32,
     pub codec: Codec,
     pub audio: AudioSource,
+    /// The format of sound-only recordings.
+    pub audio_format: AudioFormat,
     /// Noise suppression and automatic level on the microphone, where the phone has them.
     pub mic_enhance: bool,
     /// Seconds to count down before recording starts.
@@ -97,6 +111,7 @@ impl Default for Settings {
             fps: 30,
             codec: Codec::H264,
             audio: AudioSource::Device,
+            audio_format: AudioFormat::Aac,
             mic_enhance: true,
             countdown: 3,
             hide_on_start: true,
@@ -129,6 +144,9 @@ impl Settings {
         if let Some(v) = field(obj, "audio") {
             s.audio = v;
         }
+        if let Some(v) = field(obj, "audioFormat") {
+            s.audio_format = v;
+        }
         if let Some(v) = field(obj, "micEnhance") {
             s.mic_enhance = v;
         }
@@ -149,9 +167,9 @@ impl Settings {
         if !COUNTDOWN_CHOICES.contains(&self.countdown) {
             self.countdown = nearest(&COUNTDOWN_CHOICES, self.countdown);
         }
-        // Sound only needs a sound to record.
+        // Sound only needs a sound to record: the microphone first.
         if !self.video && self.audio == AudioSource::None {
-            self.audio = AudioSource::Device;
+            self.audio = AudioSource::Mic;
         }
         self
     }

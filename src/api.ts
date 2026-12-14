@@ -3,16 +3,18 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Resolution = "native" | "1080" | "720" | "480";
-export type Codec = "h264" | "hevc";
+export type Codec = "h264" | "hevc" | "vp8";
+export type AudioFormat = "aac" | "opus";
 export type AudioSource = "none" | "mic" | "device" | "both";
 
 export type Settings = {
-  /** false: sound only (an .m4a in Music/Rekko). */
+  /** false: sound only (an .m4a or .ogg in Music/Rekko). */
   video: boolean;
   resolution: Resolution;
   fps: number;
   codec: Codec;
   audio: AudioSource;
+  audioFormat: AudioFormat;
   micEnhance: boolean;
   countdown: number;
   hideOnStart: boolean;
@@ -24,6 +26,8 @@ export type DeviceInfo = {
   densityDpi: number;
   sdk: number;
   hevc: boolean;
+  vp8?: boolean;
+  opus?: boolean;
   model: string;
 };
 
@@ -38,10 +42,6 @@ export type Status = {
   lastSaved?: Saved;
   error?: string;
   launchAction?: string;
-  /** An area screenshot waits for its area to be chosen. */
-  crop?: boolean;
-  shooting?: boolean;
-  lastShot?: Saved;
 };
 
 export type Recording = {
@@ -53,10 +53,7 @@ export type Recording = {
   height: number;
   dateMs: number;
   audio?: boolean;
-  image?: boolean;
 };
-
-export type CropPreview = { url: string; width: number; height: number };
 
 /** The message of a failed command, for showing to the user. */
 export function errorText(e: unknown): string {
@@ -84,10 +81,6 @@ export const api = {
   thumbnail: (id: number) => invoke<{ url: string }>("thumbnail", { id }).then((r) => r.url),
   open: (id: number) => invoke("open_recording", { id }),
   share: (ids: number[]) => invoke("share_recording", { ids }),
-  screenshot: (area: boolean) => invoke("screenshot", { area }),
-  cropPreview: () => invoke<CropPreview>("crop_preview"),
-  cropSave: (r: { x: number; y: number; w: number; h: number }) => invoke<Saved>("crop_save", r),
-  cropDiscard: () => invoke("crop_discard"),
   checkUpdate: () => invoke<{ tag: string; available: boolean }>("check_update"),
   openUpdate: () => invoke("open_update"),
   remove: (ids: number[]) => invoke<{ deleted: number; confirmed?: boolean }>("delete_recordings", { ids }),

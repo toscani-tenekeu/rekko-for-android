@@ -39,20 +39,6 @@ class IdsArgs {
   var ids: LongArray = LongArray(0)
 }
 
-@InvokeArg
-class ShotArgs {
-  var area: Boolean = false
-  var name: String = "Rekko.png"
-}
-
-@InvokeArg
-class CropArgs {
-  var x: Double = 0.0
-  var y: Double = 0.0
-  var w: Double = 1.0
-  var h: Double = 1.0
-}
-
 @TauriPlugin(
   permissions = [
     Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
@@ -85,14 +71,9 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun deviceInfo(invoke: Invoke) {
     val (w, h) = screenSize()
-    val hevc = try {
-      MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-        info.isEncoder && info.isHardwareAccelerated &&
-          info.supportedTypes.any { it.equals("video/hevc", ignoreCase = true) }
-      }
-    } catch (_: Exception) {
-      false
-    }
+    val hevc = hasEncoder("video/hevc", hardware = true, surface = true)
+    val vp8 = hasEncoder("video/x-vnd.on2.vp8", hardware = false, surface = true)
+    val opus = hasEncoder("audio/opus", hardware = false, surface = false)
     invoke.resolve(
       JSObject()
         .put("width", w)
@@ -100,8 +81,21 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
         .put("densityDpi", activity.resources.displayMetrics.densityDpi)
         .put("sdk", Build.VERSION.SDK_INT)
         .put("hevc", hevc)
+        .put("vp8", vp8)
+        .put("opus", opus)
         .put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
     )
+  }
+
+  /** True when the phone has an encoder for `mime` (a hardware one, one that takes the screen). */
+  private fun hasEncoder(mime: String, hardware: Boolean, surface: Boolean): Boolean = try {
+    MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+      info.isEncoder && (!hardware || info.isHardwareAccelerated) &&
+        info.supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
+        (!surface || runCatching { info.getCapabilitiesForType(mime).colorFormats.contains(android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) }.getOrDefault(false))
+    }
+  } catch (_: Exception) {
+    false
   }
 
   /** The whole screen in pixels, as it's turned right now. */
@@ -318,16 +312,6 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
       o.put("launchAction", it)
       RecorderState.launchAction = null
     }
-    o.put("crop", ShotState.pending != null)
-    o.put("shooting", ShotState.busy)
-    ShotState.lastShot?.let {
-      o.put("lastShot", savedJson(it))
-      ShotState.lastShot = null
-    }
-    ShotState.error?.let {
-      o.put("error", it)
-      ShotState.error = null
-    }
     return o
   }
 
@@ -336,109 +320,6 @@ class RecorderPlugin(private val activity: Activity) : Plugin(activity) {
     .put("name", s.name)
     .put("durationMs", s.durationMs)
     .put("size", s.size)
-
-  // ---------- screenshots ----------
-
-  @Command
-  fun screenshot(invoke: Invoke) {
-    if (RecorderState.phase != Phase.IDLE) {
-      invoke.reject("Stop the recording first, then take the screenshot.")
-      return
-    }
-    if (ShotState.busy) {
-      invoke.reject("A screenshot is already being taken.")
-      return
-    }
-    val args = invoke.parseArgs(ShotArgs::class.java)
-    ShotState.area = args.area
-    ShotState.name = args.name
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotifications &&
-      getPermissionState("notifications") != PermissionState.GRANTED
-    ) {
-      askedNotifications = true
-      requestPermissionForAlias("notifications", invoke, "afterShotNotifications")
-    } else {
-      askShotConsent(invoke)
-    }
-  }
-
-  @PermissionCallback
-  fun afterShotNotifications(invoke: Invoke) {
-    askShotConsent(invoke)
-  }
-
-  private fun askShotConsent(invoke: Invoke) {
-    val mpm = activity.getSystemService(MediaProjectionManager::class.java)
-    startActivityForResult(invoke, mpm.createScreenCaptureIntent(), "afterShotConsent")
-  }
-
-  @ActivityCallback
-  fun afterShotConsent(invoke: Invoke, result: ActivityResult) {
-    val data = result.data
-    if (result.resultCode != Activity.RESULT_OK || data == null) {
-      invoke.reject("Screenshot wasn't allowed.", "denied")
-      return
-    }
-    ShotState.consentCode = result.resultCode
-    ShotState.consentData = data
-    ShotState.busy = true
-    try {
-      ContextCompat.startForegroundService(activity, Intent(activity, ShotService::class.java).setAction(ShotService.ACTION_SHOT))
-    } catch (e: Exception) {
-      ShotState.busy = false
-      ShotState.consentData = null
-      invoke.reject("Rekko couldn't take the screenshot: ${e.message}")
-      return
-    }
-    // Step aside, so the screenshot shows what's behind Rekko.
-    main.post { activity.moveTaskToBack(true) }
-    invoke.resolve(JSObject())
-  }
-
-  /** The screenshot waiting for its area, as a smaller JPEG for the app to show. */
-  @Command
-  fun cropPreview(invoke: Invoke) = background(invoke) {
-    val bmp = ShotState.pending ?: throw IllegalStateException("No screenshot is waiting.")
-    val scale = minOf(1f, 1280f / maxOf(bmp.width, bmp.height))
-    val small = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
-    val buf = java.io.ByteArrayOutputStream()
-    small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, buf)
-    if (small !== bmp) small.recycle()
-    JSObject()
-      .put("url", "data:image/jpeg;base64," + android.util.Base64.encodeToString(buf.toByteArray(), android.util.Base64.NO_WRAP))
-      .put("width", bmp.width)
-      .put("height", bmp.height)
-  }
-
-  @Command
-  fun cropSave(invoke: Invoke) {
-    val a = invoke.parseArgs(CropArgs::class.java)
-    background(invoke) {
-      val bmp = ShotState.pending ?: throw IllegalStateException("No screenshot is waiting.")
-      val x = (a.x * bmp.width).toInt().coerceIn(0, bmp.width - 1)
-      val y = (a.y * bmp.height).toInt().coerceIn(0, bmp.height - 1)
-      val w = (a.w * bmp.width).toInt().coerceIn(1, bmp.width - x)
-      val h = (a.h * bmp.height).toInt().coerceIn(1, bmp.height - y)
-      val part = android.graphics.Bitmap.createBitmap(bmp, x, y, w, h)
-      val saved = try {
-        Recordings.saveImage(activity, ShotState.pendingName, part)
-      } finally {
-        if (part !== bmp) part.recycle()
-      }
-      ShotState.pending = null
-      bmp.recycle()
-      ShotService.cancelDone(activity)
-      savedJson(saved)
-    }
-  }
-
-  @Command
-  fun cropDiscard(invoke: Invoke) {
-    ShotState.pending?.recycle()
-    ShotState.pending = null
-    ShotService.cancelDone(activity)
-    invoke.resolve(JSObject())
-  }
 
   // ---------- recordings ----------
 

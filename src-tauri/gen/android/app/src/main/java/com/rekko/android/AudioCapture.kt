@@ -1,4 +1,4 @@
-// Rekko for Android: microphone and/or app sound, mixed and encoded to AAC.
+// Rekko for Android: microphone and/or app sound, mixed and encoded to AAC or Opus.
 package com.rekko.android
 
 import android.annotation.SuppressLint
@@ -26,7 +26,9 @@ class AudioCapture(
   private val onSample: (ByteBuffer, MediaCodec.BufferInfo) -> Unit,
   private val onError: (Throwable) -> Unit,
 ) {
-  private val rate = pickRate(plan.sampleRate)
+  private val opus = plan.audioMime == MediaFormat.MIMETYPE_AUDIO_OPUS
+  // Opus takes 48 kHz (or less common rates); AAC takes what the phone records best.
+  private val rate = if (opus) 48_000 else pickRate(plan.sampleRate)
   private var mic: AudioRecord? = null
   private var device: AudioRecord? = null
   private val effects = ArrayList<android.media.audiofx.AudioEffect>()
@@ -38,12 +40,13 @@ class AudioCapture(
     try {
       if (plan.deviceAudio) device = deviceRecord()
       if (plan.mic) mic = micRecord()
-      val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, 2).apply {
-        setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+      val mime = if (opus) MediaFormat.MIMETYPE_AUDIO_OPUS else MediaFormat.MIMETYPE_AUDIO_AAC
+      val format = MediaFormat.createAudioFormat(mime, rate, 2).apply {
+        if (!opus) setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
         setInteger(MediaFormat.KEY_BIT_RATE, plan.audioBitrate)
         setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, FRAMES * 2 * 2 * 2)
       }
-      codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+      codec = MediaCodec.createEncoderByType(mime)
       codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
       codec.start()
       device?.startRecording()

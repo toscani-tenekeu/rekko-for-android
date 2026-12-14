@@ -33,11 +33,6 @@
             android:foregroundServiceType="mediaProjection|microphone" />
 
         <service
-            android:name=".ShotService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-
-        <service
             android:name=".RecordTileService"
             android:exported="true"
             android:icon="@drawable/ic_tile"

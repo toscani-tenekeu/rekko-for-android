@@ -15,6 +15,10 @@ import java.util.concurrent.CompletableFuture
 @InvokeArg
 class Plan {
   var fileName: String = "Rekko.mp4"
+  /** "mp4", "webm" or "ogg". */
+  var container: String = "mp4"
+  /** "audio/mp4a-latm" (AAC) or "audio/opus". */
+  var audioMime: String = "audio/mp4a-latm"
   /** false: sound only, no screen capture. */
   var video: Boolean = true
   var width: Int = 0

@@ -1,6 +1,6 @@
 //! Turns the settings and the screen into what the encoder is asked for.
 
-use crate::settings::{Codec, Settings};
+use crate::settings::{AudioFormat, Codec, Settings};
 use serde::{Deserialize, Serialize};
 
 /// The phone screen as the recorder sees it right now (portrait or landscape).
@@ -17,6 +17,10 @@ pub struct Screen {
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub file_name: String,
+    /// "mp4", "webm" (VP8 + Opus) or "ogg" (Opus, sound only).
+    pub container: String,
+    /// "audio/mp4a-latm" (AAC) or "audio/opus".
+    pub audio_mime: String,
     /// false: sound only, no screen capture.
     pub video: bool,
     pub width: u32,
@@ -38,6 +42,7 @@ fn bits_per_pixel(codec: Codec) -> f64 {
     match codec {
         Codec::H264 => 0.12,
         Codec::Hevc => 0.075,
+        Codec::Vp8 => 0.14,
     }
 }
 
@@ -66,13 +71,35 @@ pub fn file_name(stamp: &str) -> String {
     format!("Rekko {stamp}.mp4")
 }
 
-/// The recording plan for these settings on this screen. `hevc_ok` says
+/// The encoders this phone has, beyond H.264 and AAC (which every phone has).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Caps {
+    pub hevc: bool,
+    pub vp8: bool,
+    pub opus: bool,
+}
+
+/// The recording plan for these settings on this screen. `caps` says
 /// whether the phone has an HEVC encoder; without one H.264 is used.
-pub fn plan(settings: &Settings, screen: Screen, hevc_ok: bool, stamp: &str) -> Plan {
-    let codec = if settings.codec == Codec::Hevc && !hevc_ok { Codec::H264 } else { settings.codec };
+pub fn plan(settings: &Settings, screen: Screen, caps: Caps, stamp: &str) -> Plan {
+    // A format the phone can't make falls back to MP4 H.264. WebM needs Opus for its sound.
+    let codec = match settings.codec {
+        Codec::Hevc if !caps.hevc => Codec::H264,
+        Codec::Vp8 if !(caps.vp8 && caps.opus) => Codec::H264,
+        c => c,
+    };
+    let opus = if settings.video { codec == Codec::Vp8 } else { settings.audio_format == AudioFormat::Opus && caps.opus };
+    let (container, ext) = match (settings.video, codec, opus) {
+        (true, Codec::Vp8, _) => ("webm", "webm"),
+        (true, _, _) => ("mp4", "mp4"),
+        (false, _, true) => ("ogg", "ogg"),
+        (false, _, false) => ("mp4", "m4a"),
+    };
     let (width, height) = output_size(screen, settings.resolution.short_side());
     Plan {
-        file_name: if settings.video { file_name(stamp) } else { format!("Rekko {stamp}.m4a") },
+        file_name: format!("Rekko {stamp}.{ext}"),
+        container: container.to_string(),
+        audio_mime: if opus { "audio/opus" } else { "audio/mp4a-latm" }.to_string(),
         video: settings.video,
         width,
         height,
@@ -94,6 +121,7 @@ mod tests {
     use super::*;
     use crate::settings::{AudioSource, Resolution};
 
+    const ALL: Caps = Caps { hevc: true, vp8: true, opus: true };
     const PHONE: Screen = Screen { width: 1080, height: 2400, density_dpi: 420 };
 
     #[test]
@@ -138,18 +166,30 @@ mod tests {
     #[test]
     fn hevc_falls_back_to_h264_without_an_encoder() {
         let s = Settings { codec: Codec::Hevc, ..Settings::default() };
-        assert_eq!(plan(&s, PHONE, false, "x").mime, "video/avc");
-        assert_eq!(plan(&s, PHONE, true, "x").mime, "video/hevc");
+        assert_eq!(plan(&s, PHONE, Caps::default(), "x").mime, "video/avc");
+        assert_eq!(plan(&s, PHONE, ALL, "x").mime, "video/hevc");
+    }
+
+    #[test]
+    fn formats_pick_their_container() {
+        let webm = plan(&Settings { codec: Codec::Vp8, ..Settings::default() }, PHONE, ALL, "t");
+        assert_eq!((webm.container.as_str(), webm.audio_mime.as_str(), webm.file_name.as_str()), ("webm", "audio/opus", "Rekko t.webm"));
+        let no_vp8 = plan(&Settings { codec: Codec::Vp8, ..Settings::default() }, PHONE, Caps::default(), "t");
+        assert_eq!(no_vp8.container, "mp4");
+        let sound = Settings { video: false, audio: AudioSource::Mic, ..Settings::default() };
+        assert_eq!(plan(&sound, PHONE, ALL, "t").file_name, "Rekko t.m4a");
+        let ogg = plan(&Settings { audio_format: AudioFormat::Opus, ..sound }, PHONE, ALL, "t");
+        assert_eq!((ogg.container.as_str(), ogg.file_name.as_str()), ("ogg", "Rekko t.ogg"));
     }
 
     #[test]
     fn plan_carries_audio_choices() {
         let s = Settings { audio: AudioSource::Both, resolution: Resolution::P720, ..Settings::default() };
-        let p = plan(&s, PHONE, true, "2026-12-14 15-48-46");
+        let p = plan(&s, PHONE, ALL, "2026-12-14 15-48-46");
         assert!(p.mic && p.device_audio);
         assert_eq!((p.width, p.height), (720, 1600));
         assert_eq!(p.file_name, "Rekko 2026-12-14 15-48-46.mp4");
-        let none = plan(&Settings { audio: AudioSource::None, ..s }, PHONE, true, "x");
+        let none = plan(&Settings { audio: AudioSource::None, ..s }, PHONE, ALL, "x");
         assert!(!none.mic && !none.device_audio);
     }
 }

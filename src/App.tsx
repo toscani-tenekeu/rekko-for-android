@@ -1,9 +1,15 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { getVersion } from "@tauri-apps/api/app";
-import { api, errorText, type CropPreview, type DeviceInfo, type Phase, type Recording, type Saved, type Settings } from "./api";
+import { api, errorText, type DeviceInfo, type Phase, type Recording, type Saved, type Settings } from "./api";
 import {
   AUDIO,
+  AUDIO_FORMATS,
   CODECS,
+  audioFormatLabel,
+  codecLabel,
+  isSound,
+  usableAudioFormat,
+  usableCodec,
   COUNTDOWNS,
   DEFAULT_SETTINGS,
   FPS,
@@ -85,6 +91,11 @@ const IconCheck = () => (
     <path d="M4.5 10.5l3.5 3.5 7.5-8" stroke-width="2" />
   </Icon>
 );
+const IconChevron = () => (
+  <Icon size={16}>
+    <path d="M7.5 4.5l5.5 5.5-5.5 5.5" />
+  </Icon>
+);
 const IconMic = () => (
   <Icon>
     <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" />
@@ -123,17 +134,6 @@ const IconMute = () => (
   <Icon>
     <path d="M3.5 7.5h3l4-3.5v12l-4-3.5h-3z" />
     <path d="M13.5 8l4 4M17.5 8l-4 4" />
-  </Icon>
-);
-const IconCamera = () => (
-  <Icon>
-    <path d="M2.5 6.5h3l1.5-2h6l1.5 2h3v9h-15z" />
-    <circle cx="10" cy="10.8" r="2.8" />
-  </Icon>
-);
-const IconCrop = () => (
-  <Icon>
-    <path d="M5.5 2.5v12h12M2.5 5.5h12v12" />
   </Icon>
 );
 const IconDownload = () => (
@@ -186,7 +186,7 @@ function Level(props: { icon: JSX.Element; value: number; label: string }) {
 }
 
 function Thumb(props: { id: number; name?: string }) {
-  const sound = () => props.name?.toLowerCase().endsWith(".m4a") ?? false;
+  const sound = () => isSound(props.name);
   const [url] = createResource(() => (sound() ? null : props.id), (id) => api.thumbnail(id).catch(() => ""));
   return (
     <div class="thumb" classList={{ sound: sound() }}>
@@ -196,102 +196,9 @@ function Thumb(props: { id: number; name?: string }) {
       <Show when={!sound() && url()}>
         <img src={url()} alt="" draggable={false} />
       </Show>
-      <Show when={!props.name?.toLowerCase().endsWith(".png")}>
-        <span class="thumb-play">
-          <IconPlay size={16} />
-        </span>
-      </Show>
-    </div>
-  );
-}
-
-type Rect = { x: number; y: number; w: number; h: number };
-const MIN = 0.04;
-const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-
-/** Choosing the part of a screenshot to keep: drag the frame, its corners, or draw a new one. */
-function Cropper(props: { shot: CropPreview; busy: boolean; onSave: (r: Rect) => void; onCancel: () => void }) {
-  const [r, setR] = createSignal<Rect>({ x: 0.08, y: 0.2, w: 0.84, h: 0.4 });
-  const [size, setSize] = createSignal({ w: 0, h: 0 });
-  let stage!: HTMLDivElement;
-  let frame!: HTMLDivElement;
-  const fit = () => {
-    const ar = props.shot.width / props.shot.height;
-    const sw = stage.clientWidth;
-    const sh = stage.clientHeight;
-    const w = Math.min(sw, sh * ar);
-    setSize({ w, h: w / ar });
-  };
-  onMount(() => {
-    fit();
-    window.addEventListener("resize", fit);
-    onCleanup(() => window.removeEventListener("resize", fit));
-  });
-
-  let drag: { mode: string; px: number; py: number; start: Rect } | null = null;
-  const point = (e: PointerEvent) => {
-    const b = frame.getBoundingClientRect();
-    return { x: clamp01((e.clientX - b.left) / b.width), y: clamp01((e.clientY - b.top) / b.height) };
-  };
-  const down = (e: PointerEvent) => {
-    e.preventDefault();
-    frame.setPointerCapture(e.pointerId);
-    const p = point(e);
-    const handle = (e.target as HTMLElement).dataset.h;
-    const cur = r();
-    const inside = p.x > cur.x && p.x < cur.x + cur.w && p.y > cur.y && p.y < cur.y + cur.h;
-    if (handle) drag = { mode: handle, px: p.x, py: p.y, start: cur };
-    else if (inside) drag = { mode: "move", px: p.x, py: p.y, start: cur };
-    else {
-      const fresh = { x: p.x, y: p.y, w: MIN, h: MIN };
-      setR(fresh);
-      drag = { mode: "se", px: p.x, py: p.y, start: fresh };
-    }
-  };
-  const move = (e: PointerEvent) => {
-    if (!drag) return;
-    const p = point(e);
-    const s = drag.start;
-    if (drag.mode === "move") {
-      const x = Math.max(0, Math.min(1 - s.w, s.x + p.x - drag.px));
-      const y = Math.max(0, Math.min(1 - s.h, s.y + p.y - drag.py));
-      setR({ ...s, x, y });
-      return;
-    }
-    let left = s.x, top = s.y, right = s.x + s.w, bottom = s.y + s.h;
-    if (drag.mode.includes("w")) left = Math.min(p.x, right - MIN);
-    if (drag.mode.includes("e")) right = Math.max(p.x, left + MIN);
-    if (drag.mode.includes("n")) top = Math.min(p.y, bottom - MIN);
-    if (drag.mode.includes("s")) bottom = Math.max(p.y, top + MIN);
-    setR({ x: clamp01(left), y: clamp01(top), w: clamp01(right) - clamp01(left), h: clamp01(bottom) - clamp01(top) });
-  };
-  const up = () => (drag = null);
-  const pct = (v: number) => `${v * 100}%`;
-
-  return (
-    <div class="cropper">
-      <div class="crop-top">
-        <span>Drag to choose the area</span>
-        <button type="button" class="link-btn" onClick={() => setR({ x: 0, y: 0, w: 1, h: 1 })}>
-          Whole screen
-        </button>
-      </div>
-      <div class="crop-stage" ref={stage}>
-        <div class="crop-frame" ref={frame} style={{ width: `${size().w}px`, height: `${size().h}px` }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-          <img src={props.shot.url} alt="" draggable={false} />
-          <div class="crop-sel" style={{ left: pct(r().x), top: pct(r().y), width: pct(r().w), height: pct(r().h) }}>
-            <For each={["nw", "ne", "sw", "se"]}>{(h) => <span class={`crop-h ${h}`} data-h={h} />}</For>
-          </div>
-        </div>
-      </div>
-      <div class="sheet-btns crop-btns">
-        <button type="button" class="btn" disabled={props.busy} onClick={props.onCancel}>
-          Cancel
-        </button>
-        <button type="button" class="btn primary" disabled={props.busy} onClick={() => props.onSave(r())}>
-          <IconCrop /> Save
-        </button>
-      </div>
+      <span class="thumb-play">
+        <IconPlay size={16} />
+      </span>
     </div>
   );
 }
@@ -302,6 +209,10 @@ export default function App() {
   const [tab, setTab] = createSignal<Tab>("record");
   const [settings, setSettings] = createSignal<Settings>(DEFAULT_SETTINGS);
   const [device, setDevice] = createSignal<DeviceInfo | null>(null);
+  const webmOk = () => (device() ? device()!.vp8 !== false && device()!.opus !== false : undefined);
+  const videoCodec = () => usableCodec(settings().codec, device()?.hevc, webmOk());
+  const soundFormat = () => usableAudioFormat(settings().audioFormat, device()?.opus);
+  const codecOff = (id: string) => (id === "hevc" && device()?.hevc === false) || (id === "vp8" && webmOk() === false);
   const [version, setVersion] = createSignal("");
   const [phase, setPhase] = createSignal<Phase>("idle");
   const [elapsed, setElapsed] = createSignal(0);
@@ -324,9 +235,7 @@ export default function App() {
 
   const recording = () => phase() === "recording" || phase() === "paused";
   const idle = () => phase() === "idle" && countdown() === 0;
-  const [sheet, setSheet] = createSignal<"sound" | "quality" | "shot" | null>(null);
-  const [crop, setCrop] = createSignal<CropPreview | null>(null);
-  const [cropBusy, setCropBusy] = createSignal(false);
+  const [sheet, setSheet] = createSignal<"sound" | "quality" | "vformat" | "aformat" | null>(null);
   const [update, setUpdate] = createSignal<string | null>(null);
   const paused = () => phase() === "paused";
 
@@ -344,57 +253,7 @@ export default function App() {
     }
     if (s.error) say(s.error, true);
     if (s.launchAction === "record" && s.phase === "idle") void record();
-    if (s.lastShot) {
-      setLast(s.lastShot);
-      say("Screenshot saved to Pictures/Rekko");
-      void reloadList();
-    }
-    if (s.crop && !crop() && !cropBusy()) void openCrop();
   };
-
-  // ---------- screenshots ----------
-
-  async function takeShot(area: boolean) {
-    setSheet(null);
-    try {
-      await api.screenshot(area);
-    } catch (e) {
-      const msg = errorText(e);
-      if (!/wasn't allowed/.test(msg)) say(msg, true);
-    }
-  }
-
-  async function openCrop() {
-    setCropBusy(true);
-    try {
-      setCrop(await api.cropPreview());
-    } catch {
-      setCrop(null);
-    } finally {
-      setCropBusy(false);
-    }
-  }
-
-  async function saveCrop(r: { x: number; y: number; w: number; h: number }) {
-    setCropBusy(true);
-    try {
-      const saved = await api.cropSave(r);
-      setCrop(null);
-      setLast(saved);
-      setTab("record");
-      say("Screenshot saved to Pictures/Rekko");
-      void reloadList();
-    } catch (e) {
-      say(errorText(e), true);
-    } finally {
-      setCropBusy(false);
-    }
-  }
-
-  async function cancelCrop() {
-    setCrop(null);
-    await api.cropDiscard().catch(() => {});
-  }
 
   // ---------- updates ----------
 
@@ -736,7 +595,7 @@ export default function App() {
                   <button type="button" role="radio" aria-checked={settings().video} classList={{ on: settings().video }} onClick={() => save({ video: true })}>
                     <IconScreen /> Video
                   </button>
-                  <button type="button" role="radio" aria-checked={!settings().video} classList={{ on: !settings().video }} onClick={() => save({ video: false })}>
+                  <button type="button" role="radio" aria-checked={!settings().video} classList={{ on: !settings().video }} onClick={() => save({ video: false, audio: "mic" })}>
                     <IconWave /> Audio
                   </button>
                 </div>
@@ -753,12 +612,6 @@ export default function App() {
                       <span class="chip-text">{qualityShort(settings())}</span>
                     </button>
                   </Show>
-                  <button type="button" class="chip" aria-label="Screenshot" onClick={() => setSheet("shot")}>
-                    <span class="chip-ic">
-                      <IconCamera />
-                    </span>
-                    <span class="chip-text">Shot</span>
-                  </button>
                 </div>
               </div>
             </Show>
@@ -781,7 +634,7 @@ export default function App() {
                 </button>
               </Show>
             </header>
-            <Show when={(recordings() ?? []).length > 0} fallback={<p class="empty">{recordings.loading ? "" : "Your recordings will show here: videos in Movies/Rekko, sound in Music/Rekko and screenshots in Pictures/Rekko."}</p>}>
+            <Show when={(recordings() ?? []).length > 0} fallback={<p class="empty">{recordings.loading ? "" : "Your recordings will show here: videos in Movies/Rekko and sound in Music/Rekko."}</p>}>
               <ul class="items">
                 <For each={recordings()}>
                   {(r) => (
@@ -791,7 +644,7 @@ export default function App() {
                         <span class="item-info">
                           <span class="take-name">{formatWhen(r.dateMs)}</span>
                           <small>
-                            {r.image ? "Screenshot" : formatDuration(r.durationMs)} · {formatSize(r.size)}
+                            {formatDuration(r.durationMs)} · {formatSize(r.size)}
                             <Show when={r.width && r.height}>{` · ${r.width}×${r.height}`}</Show>
                           </small>
                         </span>
@@ -831,9 +684,9 @@ export default function App() {
               <div class="row">
                 <span class="text">
                   Record the screen
-                  <small>{settings().video ? "Video with sound, saved in Movies/Rekko." : "Off: sound only, saved as .m4a in Music/Rekko."}</small>
+                  <small>{settings().video ? "Video with sound, saved in Movies/Rekko." : "Off: sound only, saved in Music/Rekko."}</small>
                 </span>
-                <Switch label="Record the screen" on={settings().video} disabled={recording()} onChange={(v) => save({ video: v })} />
+                <Switch label="Record the screen" on={settings().video} disabled={recording()} onChange={(v) => save(v ? { video: true } : { video: false, audio: "mic" })} />
               </div>
               <div class="row col" classList={{ off: !settings().video }}>
                 <span class="label">Size</span>
@@ -844,11 +697,13 @@ export default function App() {
                 <span class="label">Frame rate</span>
                 <Segments label="Frame rate" value={settings().fps} options={FPS.map((f) => ({ id: f, label: `${f} fps` }))} onChange={(v) => save({ fps: v })} />
               </div>
-              <div class="row col" classList={{ off: !settings().video }}>
-                <span class="label">Format</span>
-                <Segments label="Format" value={settings().codec} options={CODECS.map((c) => ({ ...c, disabled: c.id === "hevc" && device()?.hevc === false }))} onChange={(v) => save({ codec: v })} />
-                <small>{device()?.hevc === false ? "This phone has no HEVC encoder, so videos are H.264." : CODECS.find((c) => c.id === settings().codec)?.note}</small>
-              </div>
+              <button type="button" class="row choice" classList={{ off: !settings().video }} onClick={() => setSheet("vformat")}>
+                <span class="text">
+                  Video format
+                  <small>{codecLabel(videoCodec())}</small>
+                </span>
+                <IconChevron />
+              </button>
             </div>
 
             <h2>Sound</h2>
@@ -875,6 +730,13 @@ export default function App() {
                 </span>
                 <Switch label="Clean up the microphone" on={settings().micEnhance} onChange={(v) => save({ micEnhance: v })} />
               </div>
+              <button type="button" class="row choice" onClick={() => setSheet("aformat")}>
+                <span class="text">
+                  Audio format
+                  <small>{audioFormatLabel(soundFormat())} · for sound-only recordings</small>
+                </span>
+                <IconChevron />
+              </button>
             </div>
 
             <h2>Recording</h2>
@@ -1022,26 +884,56 @@ export default function App() {
         </div>
       </Show>
 
-      <Show when={sheet() === "shot"}>
+      <Show when={sheet() === "vformat"}>
         <div class="sheet-wrap" onClick={() => setSheet(null)}>
           <div class="sheet" onClick={(e) => e.stopPropagation()}>
-            <h3 class="sheet-title">Screenshot</h3>
-            <div class="tiles">
-              <button type="button" class="tile" onClick={() => void takeShot(false)}>
-                <IconScreen />
-                Full screen
-              </button>
-              <button type="button" class="tile" onClick={() => void takeShot(true)}>
-                <IconCrop />
-                Area
-              </button>
+            <h3 class="sheet-title">Video format</h3>
+            <div class="group">
+              <For each={CODECS}>
+                {(c) => (
+                  <button type="button" class="row choice" classList={{ on: videoCodec() === c.id }} disabled={codecOff(c.id)} onClick={() => { void save({ codec: c.id }); setSheet(null); }}>
+                    <span class="text">
+                      {c.label}
+                      <small>{codecOff(c.id) ? "This phone can't encode it." : c.note}</small>
+                    </span>
+                    <span class="tick">
+                      <Show when={videoCodec() === c.id}>
+                        <IconCheck />
+                      </Show>
+                    </span>
+                  </button>
+                )}
+              </For>
             </div>
-            <p class="sheet-note">Rekko steps aside and captures what's behind it. Saved in Pictures/Rekko.</p>
           </div>
         </div>
       </Show>
 
-      <Show when={crop()}>{(c) => <Cropper shot={c()} busy={cropBusy()} onSave={(r) => void saveCrop(r)} onCancel={() => void cancelCrop()} />}</Show>
+      <Show when={sheet() === "aformat"}>
+        <div class="sheet-wrap" onClick={() => setSheet(null)}>
+          <div class="sheet" onClick={(e) => e.stopPropagation()}>
+            <h3 class="sheet-title">Audio format</h3>
+            <div class="group">
+              <For each={AUDIO_FORMATS}>
+                {(f) => (
+                  <button type="button" class="row choice" classList={{ on: soundFormat() === f.id }} disabled={f.id === "opus" && device()?.opus === false} onClick={() => { void save({ audioFormat: f.id }); setSheet(null); }}>
+                    <span class="text">
+                      {f.label}
+                      <small>{f.id === "opus" && device()?.opus === false ? "This phone can't encode it." : f.note}</small>
+                    </span>
+                    <span class="tick">
+                      <Show when={soundFormat() === f.id}>
+                        <IconCheck />
+                      </Show>
+                    </span>
+                  </button>
+                )}
+              </For>
+            </div>
+            <p class="sheet-note">Videos keep their own sound: AAC in MP4, Opus in WebM.</p>
+          </div>
+        </div>
+      </Show>
 
       <Show when={update()}>
         {(tag) => (
