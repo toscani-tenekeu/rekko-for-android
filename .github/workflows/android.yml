@@ -35,6 +35,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            src-tauri/gen/android/**/*.gradle*
+            src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
 
       # The runner image ships the Android SDK and NDK.
       - name: Android SDK and NDK
@@ -118,7 +122,13 @@ jobs:
           } > src-tauri/gen/android/keystore.properties
 
       - name: Build the APK and the App Bundle
-        run: npx tauri android build --ci --apk --aab --target $TARGETS
+        # One retry: Maven Central sometimes answers 429 (too many requests).
+        run: |
+          npx tauri android build --ci --apk --aab --target $TARGETS || {
+            echo "::warning::The build failed once; trying again in 60 seconds."
+            sleep 60
+            npx tauri android build --ci --apk --aab --target $TARGETS
+          }
 
       - name: Collect the files
         id: files
